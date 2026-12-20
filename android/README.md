@@ -16,3 +16,12 @@ Uses the Android SDK build-tools directly (no Gradle). The output goes to
 
 > Keep the keystore and its password safe: future updates must be signed with
 > the same key to install over the current app. Password: `murphyroom`.
+
+## Versions
+
+- **1.5** - orientation handling (respects the rotation lock, insets for cutouts,
+  keyboard and system bars in every orientation), splash-to-page crossfade,
+  predictive back, WebView force-dark disabled so the site's own theme stays
+  intact, recovery when the WebView renderer dies, cleaner layout code.
+- **1.0** - first release.
+

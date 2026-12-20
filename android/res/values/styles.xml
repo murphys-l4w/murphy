@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Attributes newer than minSdk are ignored by older platforms. -->
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item> <!-- API 27+ -->
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item> <!-- API 28+ -->
+        <item name="android:forceDarkAllowed">false</item> <!-- API 29+ -->
         <item name="android:colorAccent">#FFFFFF</item>
     </style>
 </resources>
