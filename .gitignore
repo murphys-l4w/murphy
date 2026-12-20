@@ -1,0 +1,12 @@
+# Android build output
+android/build/
+android/murphy.apk
+android/murphy.apk.idsig
+murphy.apk
+murphy.apk.idsig
+
+# Signing secrets - keep these local, back them up!
+android/keystore/
+
+# Runtime state
+data/state.json

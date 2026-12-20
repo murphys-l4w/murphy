@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="white">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Murphy — shared music for two</title>
+<meta name="description" content="Murphy is a private shared-room music player for two people: one queue, one YouTube player on screen, a shared album and notes. No solo mode.">
+<meta name="theme-color" content="#09090b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2309090b'/%3E%3Cpath d='M25 20l20 12-20 12z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css?v=4.3">
+</head>
+<body>
+<div id="ambient"></div>
+
+<!-- SVG icon sprite -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4h4.2v16H6zM13.8 4H18v16h-4.2z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path fill="currentColor" d="M16 5h2.4v14H16zM4 5v14l9.5-7z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path fill="currentColor" d="M5.6 5H8v14H5.6zM20 5v14l-9.5-7z"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.6 5.4a9 9 0 0 1 0 13.2"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></symbol>
+    <symbol id="i-quote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h11M4 17h14"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+  </defs>
+</svg>
+
+<!-- ── join gate ─────────────────────────────────────────────────── -->
+<div id="gate" hidden>
+  <form id="gateForm" class="gate-card">
+    <div class="gate-brand"><span class="brand-mark"><svg class="ic"><use href="#i-music"/></svg></span><span>murphy</span></div>
+    <h1>Join your room</h1>
+    <p class="gate-sub">One shared queue, for the two of you.</p>
+    <label>Your name<input id="gateName" autocomplete="off" maxlength="30" placeholder="e.g. Alex" required></label>
+    <label>Room code<input id="gateCode" type="password" autocomplete="current-password" placeholder="The passphrase you both set" required></label>
+    <p id="gateError" class="gate-error" hidden></p>
+    <button type="submit" class="btn btn-acc gate-btn"><svg class="ic"><use href="#i-play"/></svg> Enter room</button>
+    <p class="tiny">Your name signs your notes. Only you can edit them.</p>
+  </form>
+</div>
+
+<div class="term-window" id="termWindow">
+  <!-- ── app bar ───────────────────────────────────────────────── -->
+  <header class="titlebar">
+    <button class="brand" id="brandHome" aria-label="Murphy home">
+      <span class="brand-mark"><svg class="ic"><use href="#i-music"/></svg></span>
+      <span class="brand-name">murphy</span>
+    </button>
+    <span class="page-title" id="windowTitle">Home</span>
+    <div class="title-badges">
+      <span class="badge badge-room" id="onlineBadge" title="People in the room"><span class="dot-on">●</span><span id="onlineCount">1</span></span>
+      <button id="menuBtn" class="menu-btn" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar"><svg class="ic"><use href="#i-menu"/></svg></button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- ── main ────────────────────────────────────────────────── -->
+    <main id="main">
+      <!-- search / command input -->
+      <div class="searchbar">
+        <form id="cliForm" class="cli-line" role="search">
+          <label for="cliInput" class="search-ic" aria-hidden="true"><svg class="ic"><use href="#i-search"/></svg></label>
+          <input id="cliInput" autocomplete="off" spellcheck="false" aria-label="Search" placeholder="Search songs, albums, artists…">
+          <button type="submit" class="cli-go" title="Search"><svg class="ic"><use href="#i-next"/></svg></button>
+        </form>
+      </div>
+
+      <!-- HOME -->
+      <section class="view active" id="view-home">
+        <div class="home-head">
+          <p class="eyebrow"><span class="pulse-dot"></span>Shared room</p>
+          <h1>What are we playing?</h1>
+          <p class="home-sub">One queue, both of you. Pick a song and it plays on both screens.</p>
+          <div class="hero-btns">
+            <button class="btn btn-acc" id="heroPlay"><svg class="ic"><use href="#i-play"/></svg> Play trending</button>
+            <button class="btn" id="heroShuffle"><svg class="ic"><use href="#i-shuffle"/></svg> Shuffle</button>
+          </div>
+        </div>
+
+        <div class="sec-head">
+          <h2>Trending now</h2>
+          <div class="sec-tools">
+            <span class="sec-meta" id="trendingMeta"></span>
+            <select id="genreSelect" class="genre-select" aria-label="Chart genre">
+              <option value="">All genres</option>
+              <option value="14">Pop</option>
+              <option value="21">Rock</option>
+              <option value="18">Hip-hop</option>
+              <option value="7">Electronic</option>
+              <option value="20">Alternative</option>
+              <option value="15">R&amp;B</option>
+              <option value="11">Jazz</option>
+              <option value="5">Classical</option>
+            </select>
+          </div>
+        </div>
+        <div id="trendingList" class="track-table"><p class="dim pad">Loading charts…</p></div>
+
+        <div class="sec-head"><h2>New albums</h2></div>
+        <div id="topAlbums" class="card-row"><p class="dim pad">Loading albums…</p></div>
+
+        <div class="sec-head"><h2>Artists</h2></div>
+        <div id="topArtists" class="artist-chips"><p class="dim pad">Loading artists…</p></div>
+      </section>
+
+      <!-- SEARCH -->
+      <section class="view" id="view-search">
+        <div class="sec-head">
+          <h2 id="searchTitle">Search</h2>
+          <span class="sec-meta" id="searchMeta"></span>
+        </div>
+        <div class="tabs" id="searchTabs">
+          <button class="tab active" data-tab="songs">Songs</button>
+          <button class="tab" data-tab="albums">Albums</button>
+          <button class="tab" data-tab="artists">Artists</button>
+        </div>
+        <div id="searchResults"><p class="dim pad">Search for a song, album, or artist.</p></div>
+      </section>
+
+      <!-- DETAIL (artist / album / our_album / history) -->
+      <section class="view" id="view-detail">
+        <div id="detailContent"></div>
+      </section>
+    </main>
+
+    <!-- ── player column (always visible) ──────────────────────── -->
+    <aside id="playerCol">
+      <div class="yt-box" id="ytBox">
+        <div class="yt-crop"><div id="ytPlayerEl"></div></div>
+        <div class="player-idle" id="playerIdle" aria-hidden="true">
+          <span class="idle-icon"><svg class="ic"><use href="#i-music"/></svg></span>
+          <p>Nothing playing</p>
+          <small>Pick a song to start the room.</small>
+        </div>
+        <div class="yt-fallback" id="ytFallback" hidden>
+          <img id="ytFallbackImg" alt="">
+          <span>Video unavailable here</span>
+        </div>
+        <button id="pcFullBtn" class="pc-full-btn" type="button" aria-label="Full-screen player" aria-pressed="false" title="Full-screen player"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
+      </div>
+      <p id="embedNotice" class="embed-notice" hidden></p>
+
+      <div class="pc-meta">
+        <h2 id="pcTitle">Nothing playing</h2>
+        <p id="pcArtist">Pick a song to start the room.</p>
+        <p id="pcAlbum" class="dim tiny"></p>
+      </div>
+
+      <div class="pc-seek">
+        <span id="curTime">0:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
+        <span id="durTime">0:00</span>
+      </div>
+
+      <div class="pc-controls">
+        <button class="icon-btn" data-act="shuffle" title="Shuffle the shared queue"><svg class="ic"><use href="#i-shuffle"/></svg></button>
+        <button class="icon-btn big" data-act="prev" title="Previous"><svg class="ic"><use href="#i-prev"/></svg></button>
+        <button class="play-main" data-act="play" id="mainPlayBtn" title="Play or pause"><svg class="ic"><use href="#i-play"/></svg></button>
+        <button class="icon-btn big" data-act="next" title="Next"><svg class="ic"><use href="#i-next"/></svg></button>
+        <button class="icon-btn" data-act="repeat" title="Repeat: off, all, one"><svg class="ic"><use href="#i-repeat"/></svg><em class="rep-badge" hidden>1</em></button>
+      </div>
+
+      <div class="pc-toolbar">
+        <span class="vol-wrap"><svg class="ic dim-ic"><use href="#i-volume"/></svg><input type="range" id="volume" min="0" max="100" value="80" aria-label="Volume"></span>
+        <button class="tool-btn" id="pcAlbumBtn" aria-label="Save to our album" title="Save to our album"><svg class="ic"><use href="#i-music"/></svg><span id="pcAlbumLabel">Save</span></button>
+        <button class="tool-btn" id="pcQueueBtn" aria-label="Open queue" title="Open queue"><svg class="ic"><use href="#i-list"/></svg><span>Queue</span></button>
+        <button class="tool-btn mic-btn" id="pcMicBtn" title="Talk to each other: turn your mic on or off" aria-pressed="false"><svg class="ic"><use href="#i-mic"/></svg><span>Mic</span><em class="mic-peer" id="micPeerDot" hidden>●</em></button>
+        <div class="tabs pc-tabs">
+          <button class="tab active" id="tabLyricsBtn"><svg class="ic"><use href="#i-quote"/></svg><span>Lyrics</span></button>
+          <button class="tab" id="tabNotesBtn"><svg class="ic"><use href="#i-note"/></svg><span>Notes</span><em id="notesBadge" class="count-badge" hidden>0</em></button>
+        </div>
+      </div>
+
+      <div class="sheet-head" id="sheetHead"><span id="sheetTitle">Lyrics</span><button id="sheetClose" class="icon-btn" aria-label="Close panel"><svg class="ic"><use href="#i-x"/></svg></button></div>
+      <div id="lyricsBox" class="lyrics-box"><p class="dim">Play a song to see lyrics.</p></div>
+      <div id="notesBox" class="notes-box" hidden>
+        <p class="notes-target" id="notesTrackLabel"></p>
+        <div id="notesList"></div>
+        <form id="noteForm" class="note-form">
+          <input id="noteInput" maxlength="500" autocomplete="off" placeholder="Leave a note…">
+          <button type="submit" class="btn btn-sm btn-acc">Post</button>
+        </form>
+        <p class="tiny dim">Signed with your name. Only you can edit your notes.</p>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- menu drawer -->
+<aside id="sidebar" aria-label="Menu">
+  <div class="side-head">
+    <div class="logo"><span class="logo-mark"><svg class="ic"><use href="#i-music"/></svg></span><div class="logo-txt"><strong>murphy</strong><small>shared room for two</small></div></div>
+    <button id="sidebarClose" class="icon-btn" aria-label="Close menu"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+
+  <nav class="side-nav" aria-label="Room navigation">
+    <button class="nav-item active" data-nav="home"><svg class="ic"><use href="#i-home"/></svg><span>Home</span></button>
+    <button class="nav-item" data-nav="search"><svg class="ic"><use href="#i-search"/></svg><span>Search</span></button>
+    <button class="nav-item" data-nav="album"><svg class="ic"><use href="#i-music"/></svg><span>Album</span><em id="albumCount">0</em></button>
+    <button class="nav-item" data-nav="history"><svg class="ic"><use href="#i-clock"/></svg><span>History</span></button>
+    <button class="nav-item" id="navQueueBtn"><svg class="ic"><use href="#i-list"/></svg><span>Queue</span><em id="queueCount">0</em></button>
+  </nav>
+
+  <div class="side-settings">
+    <p class="nav-h">Accent</p>
+    <div class="themes" id="themePicker">
+      <button data-theme-val="white" class="th th-white active" title="White"></button>
+      <button data-theme-val="amber" class="th th-amber" title="Amber"></button>
+      <button data-theme-val="cyan" class="th th-cyan" title="Cyan"></button>
+      <button data-theme-val="violet" class="th th-violet" title="Violet"></button>
+      <button data-theme-val="pink" class="th th-pink" title="Pink"></button>
+    </div>
+  </div>
+
+  <div class="side-foot">
+    <button class="btn btn-ghost btn-sm" id="identityBtn"><svg class="ic"><use href="#i-users"/></svg> Switch user</button>
+    <p class="tiny">Private room · official YouTube player</p>
+  </div>
+</aside>
+<div id="navScrim"></div>
+
+<!-- queue drawer (shared) -->
+<aside id="queueDrawer" class="drawer" aria-label="Shared queue">
+  <div class="drawer-head">
+    <h3>Queue <span id="queueDrawerCount" class="drawer-count">0</span></h3>
+    <button id="closeQueue" class="icon-btn" aria-label="Close queue"><svg class="ic"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="drawer-actions">
+    <button class="btn btn-sm" id="shufflePlayQueue"><svg class="ic"><use href="#i-shuffle"/></svg> Shuffle &amp; next</button>
+    <button class="btn btn-sm btn-ghost" id="clearQueue"><svg class="ic"><use href="#i-trash"/></svg> Clear</button>
+  </div>
+  <div id="queueList" class="queue-list"></div>
+</aside>
+<div id="scrim"></div>
+
+<!-- track action sheet -->
+<div id="trackMenu" class="track-menu" hidden>
+  <div class="tm-track">
+    <img id="tmCover" alt="">
+    <div class="tm-meta"><strong id="tmTitle"></strong><span id="tmArtist"></span></div>
+  </div>
+  <div class="tm-actions">
+    <button class="tm-btn" id="tmPlay"><svg class="ic"><use href="#i-play"/></svg><span>Play for both</span></button>
+    <button class="tm-btn" id="tmQueue"><svg class="ic"><use href="#i-plus"/></svg><span>Add to queue</span></button>
+    <button class="tm-btn" id="tmAlbum"><svg class="ic"><use href="#i-music"/></svg><span id="tmAlbumLabel">Save to album</span></button>
+    <button class="tm-btn" id="tmNotes"><svg class="ic"><use href="#i-note"/></svg><span id="tmNotesLabel">Notes</span></button>
+  </div>
+</div>
+
+<!-- hidden command console (commands still work from the search field) -->
+<div class="terminal" id="termPanel" hidden>
+  <div class="term-body" id="termBody"><div id="termLog" class="term-log" aria-live="polite"></div></div>
+  <div class="cmd-chips" id="cmdChips">
+    <button data-cmd="help">help</button>
+    <button data-cmd="play trending">play trending</button>
+    <button data-cmd="queue">queue</button>
+  </div>
+</div>
+
+<div id="toast" role="status"></div>
+<script src="js/app.js?v=4.3"></script>
+</body>
+</html>
