@@ -1904,9 +1904,11 @@ function bootLog() {
 
 /* ── init ──────────────────────────────────────────────────────── */
 (async function init() {
+  // bring back the black-and-white default once, even if a colour theme was saved earlier
+  if (!load('murphy_bw_v1', false)) { save('murphy_bw_v1', true); save('murphy_theme', 'white'); }
   applyTheme(load('murphy_theme', 'white'));
   bindUI();
-  setPlayerFull(load(PLAYER_FULL_KEY, isMobile()), false);
+  setPlayerFull(load(PLAYER_FULL_KEY, false), false);
   initYT();
   bootLog();
   loadHome().catch(() => { const el = $('#trendingList'); if (el) el.innerHTML = '<p class="dim pad">Couldn’t load charts — check your connection.</p>'; });

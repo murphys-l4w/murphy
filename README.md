@@ -20,12 +20,12 @@ If only one of you is online, that one listens — the other joins later *at the
   YouTube embed cropped to fill the square, so it stays ≥200×200 and clickable), then the current
   title/artist, seek bar, a pill transport row (play/pause flanked by prev/next, shuffle, repeat),
   and below that the secondary buttons (save to Our album, queue, mic) with the Lyrics / Notes tabs
-  at the bottom. The chevron on the artwork expands the player to a full-screen now-playing view
-  (big picture, big controls, panels inline) and minimizes it back; on phones it starts expanded so
-  the browsing sections stay hidden until you minimize. On phones the stack sticks under the top
-  bar; landscape phones switch back to picture-left / controls-right so nothing gets taller than
-  the screen. If YouTube refuses to embed a track, the stage shows the track's cover art with an
-  "unavailable" caption instead of a black box.
+  at the bottom, all in the monochrome black-and-white theme by default. The chevron on the
+  artwork expands the player to a full-screen now-playing view (big picture, big controls, panels
+  inline) and minimizes it back. On phones the stack sticks under the top bar; landscape phones
+  switch back to picture-left / controls-right so nothing gets taller than the screen. If YouTube
+  refuses to embed a track, the stage shows the track's cover art with an "unavailable" caption
+  instead of a black box.
 - Clicking a song resolves it to its YouTube video. Several independent Piped/Invidious search
   fronts are queried together, candidates are ranked (title + artist + duration; karaoke, covers,
   live and sped-up versions are demoted), and YouTube oEmbed checks that the winner may be embedded.
