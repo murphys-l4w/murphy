@@ -19,6 +19,11 @@ Uses the Android SDK build-tools directly (no Gradle). The output goes to
 
 ## Versions
 
+- **2.5** - fixes the "could not reach the room server" error on InfinityFree:
+  the free host's anti-bot challenge can answer API requests with an HTML page
+  instead of JSON. The app now detects that, re-solves the challenge natively
+  (AES, same algorithm as the host's aes.js), stores a fresh cookie for the
+  WebView and retries the request once.
 - **2.0** - native media session: lock-screen / notification / car controls with
   play-pause-next-prev and seek, background playback through a foreground service,
   wake lock so music survives screen-off, audio focus (pauses for calls), renderer

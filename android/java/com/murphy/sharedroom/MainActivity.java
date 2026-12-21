@@ -41,6 +41,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.net.URISyntaxException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Murphy for Android - a thin native shell around the shared-room site.
@@ -78,6 +80,17 @@ public class MainActivity extends Activity {
                     + "el.value=Math.max(0,Math.min(1000,v/d*1000));"
                     + "el.dispatchEvent(new Event('change',{bubbles:true}));}}"
                     + "}catch(e){}};"
+                    + "var of=window.fetch;"
+                    + "if(of){window.fetch=function(i,init){"
+                    + "var u=typeof i==='string'?i:(i&&i.url)||'';"
+                    + "var isApi=u.indexOf('api/sync.php')!==-1;"
+                    + "return of.call(window,i,init).then(function(r){"
+                    + "var ct=(r.headers&&r.headers.get('content-type'))||'';"
+                    + "if(!isApi||ct.indexOf('text/html')===-1)return r;"
+                    + "try{MurphyNative.refreshChallenge();}catch(e){return r;}"
+                    + "return new Promise(function(res){setTimeout(res,3000);})"
+                    + ".then(function(){return of.call(window,i,init);});"
+                    + "});}}"
                     + "})();";
 
     private FrameLayout root;
@@ -93,6 +106,7 @@ public class MainActivity extends Activity {
     private boolean serviceBound;
     private boolean serviceBinding;
     private JSONObject lastPlayerState;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
     private final ServiceConnection playbackConnection = new ServiceConnection() {
         @Override
@@ -198,7 +212,7 @@ public class MainActivity extends Activity {
         // normal Chrome-like UA while keeping the real engine underneath.
         settings.setUserAgentString(settings.getUserAgentString()
                 .replace("; wv", "")
-                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/2.0");
+                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/2.5");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -275,6 +289,30 @@ public class MainActivity extends Activity {
         public void update(String json) {
             runOnUiThread(() -> onPlayerState(json));
         }
+
+        @JavascriptInterface
+        public void refreshChallenge() {
+            runOnUiThread(MainActivity.this::refreshChallengeCookie);
+        }
+    }
+
+    /** Re-solves InfinityFree's challenge and stores a fresh __test cookie for the WebView. */
+    private void refreshChallengeCookie() {
+        if (webView == null) {
+            return;
+        }
+        final String userAgent = webView.getSettings().getUserAgentString();
+        worker.execute(() -> {
+            final String value = ChallengeSolver.solve(userAgent);
+            if (value == null) {
+                return;
+            }
+            runOnUiThread(() -> {
+                CookieManager cookies = CookieManager.getInstance();
+                cookies.setCookie(ChallengeSolver.SITE, "__test=" + value + "; path=/; max-age=21600");
+                cookies.flush();
+            });
+        });
     }
 
     private void onPlayerState(String json) {
@@ -476,6 +514,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        worker.shutdownNow();
         if (serviceBound) {
             try {
                 unbindService(playbackConnection);
