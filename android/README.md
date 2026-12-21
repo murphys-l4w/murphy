@@ -19,6 +19,10 @@ Uses the Android SDK build-tools directly (no Gradle). The output goes to
 
 ## Versions
 
+- **2.6** - the app now drops the WebView's HTTP cache once per release. InfinityFree
+  serves index.html with a 30-day cache, so the app could keep showing an old version
+  of the site (e.g. the pre-CLI theme) long after the site changed. Also re-verifies
+  the deployment: the live CSS matches the local theme exactly.
 - **2.5** - fixes the "could not reach the room server" error on InfinityFree:
   the free host's anti-bot challenge can answer API requests with an HTML page
   instead of JSON. The app now detects that, re-solves the challenge natively

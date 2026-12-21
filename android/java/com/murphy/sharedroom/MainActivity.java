@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -56,6 +57,11 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIFICATIONS = 1002;
     private static final int BG = 0xFF09090B;
     private static final long SPLASH_TIMEOUT_MS = 8000;
+    /**
+     * Bump on every release: InfinityFree serves index.html with a 30-day cache,
+     * so a stale WebView cache would keep showing an old version of the site.
+     */
+    private static final int CACHE_GENERATION = 2;
 
     /** Mirrors the web player into the native media session and drives it back. */
     private static final String BRIDGE_JS =
@@ -138,6 +144,7 @@ public class MainActivity extends Activity {
         applyWindow();
         applyInsets();
         buildWebView();
+        clearStaleCache();
         buildSplash();
         registerBack();
 
@@ -212,7 +219,7 @@ public class MainActivity extends Activity {
         // normal Chrome-like UA while keeping the real engine underneath.
         settings.setUserAgentString(settings.getUserAgentString()
                 .replace("; wv", "")
-                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/2.5");
+                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/2.6");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -223,6 +230,15 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new RoomChrome());
         root.addView(webView, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Drops the WebView's HTTP cache once per app release so the site is never shown stale. */
+    private void clearStaleCache() {
+        SharedPreferences prefs = getSharedPreferences("shell", MODE_PRIVATE);
+        if (prefs.getInt("cacheGeneration", 0) != CACHE_GENERATION) {
+            webView.clearCache(true);
+            prefs.edit().putInt("cacheGeneration", CACHE_GENERATION).apply();
+        }
     }
 
     /** Matches the site's CLI look: monospace, white on black. */
