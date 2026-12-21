@@ -8,9 +8,6 @@ import android.app.Service;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -60,9 +57,6 @@ public class PlaybackService extends Service {
     private MediaSession session;
     private CommandSink sink;
     private PowerManager.WakeLock wakeLock;
-    private AudioManager audio;
-    private AudioFocusRequest focusRequest;
-    private boolean hasFocus;
 
     private String title = "";
     private String artist = "";
@@ -72,12 +66,6 @@ public class PlaybackService extends Service {
     private boolean playing;
     private long positionMs;
     private boolean foreground;
-
-    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
-        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            command("pause");
-        }
-    };
 
     @Override
     public void onCreate() {
@@ -118,7 +106,6 @@ public class PlaybackService extends Service {
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Murphy:playback");
         wakeLock.setReferenceCounted(false);
-        audio = (AudioManager) getSystemService(AUDIO_SERVICE);
     }
 
     @Override
@@ -160,10 +147,8 @@ public class PlaybackService extends Service {
         publishState();
         if (playing) {
             acquireWakeLock();
-            requestFocus();
         } else {
             releaseWakeLock();
-            abandonFocus();
         }
         refreshNotification();
     }
@@ -305,42 +290,6 @@ public class PlaybackService extends Service {
         }
     }
 
-    private void requestFocus() {
-        if (hasFocus) {
-            return;
-        }
-        int result;
-        if (Build.VERSION.SDK_INT >= 26) {
-            if (focusRequest == null) {
-                AudioAttributes attributes = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build();
-                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(attributes)
-                        .setOnAudioFocusChangeListener(focusListener)
-                        .build();
-            }
-            result = audio.requestAudioFocus(focusRequest);
-        } else {
-            result = audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN);
-        }
-        hasFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-    }
-
-    private void abandonFocus() {
-        if (!hasFocus) {
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= 26) {
-            audio.abandonAudioFocusRequest(focusRequest);
-        } else {
-            audio.abandonAudioFocus(focusListener);
-        }
-        hasFocus = false;
-    }
-
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         stopSelf();
@@ -350,7 +299,6 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         releaseWakeLock();
-        abandonFocus();
         if (session != null) {
             session.setActive(false);
             session.release();

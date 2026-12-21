@@ -19,6 +19,11 @@ Uses the Android SDK build-tools directly (no Gradle). The output goes to
 
 ## Versions
 
+- **2.6.1** - fixes unintended auto-pause and occasional auto-restart of playback.
+  The playback service used to request audio focus itself, which stole focus from
+  the WebView's YouTube player (it paused) and then the room sync resumed it. It no
+  longer touches audio focus, and play/pause commands now check the real YouTube
+  player state (plus a short debounce) instead of toggling blindly on stale state.
 - **2.6** - the app now drops the WebView's HTTP cache once per release. InfinityFree
   serves index.html with a 30-day cache, so the app could keep showing an old version
   of the site (e.g. the pre-CLI theme) long after the site changed. Also re-verifies

@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
      * Bump on every release: InfinityFree serves index.html with a 30-day cache,
      * so a stale WebView cache would keep showing an old version of the site.
      */
-    private static final int CACHE_GENERATION = 2;
+    private static final int CACHE_GENERATION = 3;
 
     /** Mirrors the web player into the native media session and drives it back. */
     private static final String BRIDGE_JS =
@@ -76,8 +76,13 @@ public class MainActivity extends Activity {
                     + "setInterval(function(){try{var s=JSON.stringify(snap());"
                     + "if(s!==last){last=s;MurphyNative.update(s);}}catch(e){}},1000);"
                     + "window.__murphyCommand=function(c){try{"
-                    + "if(c==='play'){if(typeof ytPlaying!=='undefined'&&!ytPlaying)document.querySelector('[data-act=\"play\"]').click();}"
-                    + "else if(c==='pause'){if(typeof ytPlaying!=='undefined'&&ytPlaying)document.querySelector('[data-act=\"play\"]').click();}"
+                    + "var now=Date.now();"
+                    + "if((c==='play'||c==='pause')&&window.__mCmdAt&&now-window.__mCmdAt<800)return;"
+                    + "if(c==='play'||c==='pause')window.__mCmdAt=now;"
+                    + "var s=-1;try{s=(typeof ytPlayer!=='undefined'&&ytPlayer&&ytPlayer.getPlayerState)?ytPlayer.getPlayerState():-1;}catch(e){}"
+                    + "var on=s>=0?(s===1||s===3):((typeof ytPlaying!=='undefined')?!!ytPlaying:false);"
+                    + "if(c==='play'){if(!on)document.querySelector('[data-act=\"play\"]').click();}"
+                    + "else if(c==='pause'){if(on)document.querySelector('[data-act=\"play\"]').click();}"
                     + "else if(c==='next'){document.querySelector('[data-act=\"next\"]').click();}"
                     + "else if(c==='prev'){document.querySelector('[data-act=\"prev\"]').click();}"
                     + "else if(c.indexOf('seek:')===0){var v=parseFloat(c.slice(5)),"
@@ -219,7 +224,7 @@ public class MainActivity extends Activity {
         // normal Chrome-like UA while keeping the real engine underneath.
         settings.setUserAgentString(settings.getUserAgentString()
                 .replace("; wv", "")
-                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/2.6");
+                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/2.6.1");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
