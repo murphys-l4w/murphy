@@ -19,6 +19,11 @@ Uses the Android SDK build-tools directly (no Gradle). The output goes to
 
 ## Versions
 
+- **2.0** - native media session: lock-screen / notification / car controls with
+  play-pause-next-prev and seek, background playback through a foreground service,
+  wake lock so music survives screen-off, audio focus (pauses for calls), renderer
+  kept at full priority in the background. CLI splash matching the site's new
+  default theme, smoother page reveal, notification icon.
 - **1.5** - orientation handling (respects the rotation lock, insets for cutouts,
   keyboard and system bars in every orientation), splash-to-page crossfade,
   predictive back, WebView force-dark disabled so the site's own theme stays

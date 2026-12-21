@@ -3,7 +3,10 @@ package com.murphy.sharedroom;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -12,12 +15,14 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.IBinder;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
@@ -28,31 +33,85 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.net.URISyntaxException;
 
 /**
  * Murphy for Android - a thin native shell around the shared-room site.
- * The room itself (sync, YouTube player, voice) stays on the web side;
- * this activity only provides a clean full-screen WebView with microphone
- * permission handling for the voice feature.
+ * The room itself (sync, YouTube player, voice) stays on the web side; this
+ * activity provides a full-screen WebView, microphone permissions, and bridges
+ * the web player to a native media session for background playback.
  */
 public class MainActivity extends Activity {
     private static final String START_URL = "https://murphysl4w.rf.gd/";
     private static final int REQ_MIC = 1001;
+    private static final int REQ_NOTIFICATIONS = 1002;
     private static final int BG = 0xFF09090B;
     private static final long SPLASH_TIMEOUT_MS = 8000;
+
+    /** Mirrors the web player into the native media session and drives it back. */
+    private static final String BRIDGE_JS =
+            "(function(){"
+                    + "if(window.__murphyNativeHooked)return;window.__murphyNativeHooked=true;"
+                    + "var last='';"
+                    + "function snap(){var t=(typeof S!=='undefined'&&S.current)?S.current:null;"
+                    + "return{title:t?(t.title||''):'',artist:t?(t.artist||''):'',album:t?(t.album||''):'',"
+                    + "cover:t?(t.cover||''):'',playing:(typeof ytPlaying!=='undefined')?!!ytPlaying:false,"
+                    + "pos:(typeof getPos==='function')?Math.round(getPos()):0,"
+                    + "dur:(typeof getDur==='function')?Math.round(getDur()):0};}"
+                    + "setInterval(function(){try{var s=JSON.stringify(snap());"
+                    + "if(s!==last){last=s;MurphyNative.update(s);}}catch(e){}},1000);"
+                    + "window.__murphyCommand=function(c){try{"
+                    + "if(c==='play'){if(typeof ytPlaying!=='undefined'&&!ytPlaying)document.querySelector('[data-act=\"play\"]').click();}"
+                    + "else if(c==='pause'){if(typeof ytPlaying!=='undefined'&&ytPlaying)document.querySelector('[data-act=\"play\"]').click();}"
+                    + "else if(c==='next'){document.querySelector('[data-act=\"next\"]').click();}"
+                    + "else if(c==='prev'){document.querySelector('[data-act=\"prev\"]').click();}"
+                    + "else if(c.indexOf('seek:')===0){var v=parseFloat(c.slice(5)),"
+                    + "d=(typeof getDur==='function')?getDur():0;"
+                    + "if(d>0){var el=document.querySelector('#seek');"
+                    + "el.value=Math.max(0,Math.min(1000,v/d*1000));"
+                    + "el.dispatchEvent(new Event('change',{bubbles:true}));}}"
+                    + "}catch(e){}};"
+                    + "})();";
 
     private FrameLayout root;
     private WebView webView;
     private View splash;
     private boolean pageVisible;
+    private boolean resumed;
+    private boolean askedNotifications;
     private PermissionRequest pendingMicRequest;
     private Object backCallback;
+
+    private PlaybackService.LocalBinder playback;
+    private boolean serviceBound;
+    private boolean serviceBinding;
+    private JSONObject lastPlayerState;
+
+    private final ServiceConnection playbackConnection = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder service) {
+            serviceBinding = false;
+            serviceBound = true;
+            playback = (PlaybackService.LocalBinder) service;
+            playback.get().setCommandSink(MainActivity.this::sendPlayerCommand);
+            if (lastPlayerState != null) {
+                playback.get().update(lastPlayerState);
+            }
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            playback = null;
+            serviceBound = false;
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -107,7 +166,14 @@ public class MainActivity extends Activity {
         webView = new WebView(this);
         webView.setBackgroundColor(BG);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
         webView.setAlpha(pageVisible ? 1f : 0f);
+        if (Build.VERSION.SDK_INT >= 26) {
+            // Keep the renderer alive at full priority when the app goes to the background,
+            // so room sync and audio do not get throttled or killed.
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -120,6 +186,7 @@ public class MainActivity extends Activity {
         settings.setBuiltInZoomControls(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setOffscreenPreRaster(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         // The site brings its own dark theme - never let WebView force darken it.
         if (Build.VERSION.SDK_INT >= 33) {
@@ -131,43 +198,46 @@ public class MainActivity extends Activity {
         // normal Chrome-like UA while keeping the real engine underneath.
         settings.setUserAgentString(settings.getUserAgentString()
                 .replace("; wv", "")
-                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/1.5");
+                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/2.0");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(webView, true);
 
+        webView.addJavascriptInterface(new NativeBridge(), "MurphyNative");
         webView.setWebViewClient(new RoomClient());
         webView.setWebChromeClient(new RoomChrome());
         root.addView(webView, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
+    /** Matches the site's CLI look: monospace, white on black. */
     private void buildSplash() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
 
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.mipmap.ic_launcher);
-        box.addView(icon, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        TextView prompt = new TextView(this);
+        prompt.setText("$ murphy");
+        prompt.setTypeface(Typeface.MONOSPACE);
+        prompt.setTextColor(Color.WHITE);
+        prompt.setTextSize(26);
+        box.addView(prompt);
 
-        TextView brand = new TextView(this);
-        brand.setText("murphy");
-        brand.setTextColor(Color.WHITE);
-        brand.setTextSize(24);
-        brand.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        brand.setPadding(0, dp(14), 0, 0);
-        box.addView(brand);
+        TextView sub = new TextView(this);
+        sub.setText("shared room for two");
+        sub.setTypeface(Typeface.MONOSPACE);
+        sub.setTextColor(0xFF71717A);
+        sub.setTextSize(13);
+        sub.setPadding(0, dp(10), 0, 0);
+        box.addView(sub);
 
         splash = box;
         root.addView(box, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         box.setAlpha(0f);
-        box.setScaleX(0.96f);
-        box.setScaleY(0.96f);
-        box.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300).start();
+        box.animate().alpha(1f).setDuration(250).start();
     }
 
     /** Crossfades the splash out and the page in. Safe to call more than once. */
@@ -177,17 +247,17 @@ public class MainActivity extends Activity {
         }
         pageVisible = true;
         if (webView != null) {
-            webView.animate().alpha(1f).setDuration(220).start();
+            webView.animate().alpha(1f).setDuration(200).start();
         }
         if (splash != null && splash.getVisibility() == View.VISIBLE) {
-            splash.animate().alpha(0f).setDuration(220)
+            splash.animate().alpha(0f).setDuration(200)
                     .withEndAction(() -> splash.setVisibility(View.GONE)).start();
         }
     }
 
     private void showOfflinePage() {
         String html = "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                + "<body style='background:#09090b;color:#e4e4e7;font-family:system-ui,sans-serif;"
+                + "<body style='background:#09090b;color:#e4e4e7;font-family:ui-monospace,monospace;"
                 + "display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center'>"
                 + "<div><h2 style='font-weight:600'>Can't reach the room</h2>"
                 + "<p style='color:#a1a1aa'>Check your connection and try again.</p>"
@@ -198,6 +268,72 @@ public class MainActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private final class NativeBridge {
+        @JavascriptInterface
+        public void update(String json) {
+            runOnUiThread(() -> onPlayerState(json));
+        }
+    }
+
+    private void onPlayerState(String json) {
+        try {
+            JSONObject state = new JSONObject(json);
+            lastPlayerState = state;
+            if (state.optBoolean("playing")) {
+                ensurePlaybackService();
+            }
+            if (playback != null) {
+                playback.get().update(state);
+            }
+        } catch (JSONException ignored) {
+        }
+    }
+
+    private void ensurePlaybackService() {
+        if (serviceBound || serviceBinding) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 && !askedNotifications && resumed
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askedNotifications = true;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+        }
+        serviceBinding = true;
+        Intent intent = new Intent(this, PlaybackService.class);
+        try {
+            startService(intent);
+        } catch (Exception ignored) {
+            // Background start restrictions - the bound service below still works.
+        }
+        try {
+            if (!bindService(intent, playbackConnection, Context.BIND_AUTO_CREATE)) {
+                serviceBinding = false;
+            }
+        } catch (Exception e) {
+            serviceBinding = false;
+        }
+    }
+
+    private void sendPlayerCommand(String command) {
+        if (webView == null) {
+            return;
+        }
+        webView.evaluateJavascript(
+                "window.__murphyCommand && __murphyCommand(" + JSONObject.quote(command) + ")", null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     private final class RoomClient extends WebViewClient {
@@ -215,6 +351,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void onPageFinished(WebView view, String url) {
+            view.evaluateJavascript(BRIDGE_JS, null);
             revealPage();
         }
 
@@ -288,18 +425,17 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != REQ_MIC) {
-            return;
-        }
-        PermissionRequest request = pendingMicRequest;
-        pendingMicRequest = null;
-        if (request == null) {
-            return;
-        }
-        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-        } else {
-            request.deny();
+        if (requestCode == REQ_MIC) {
+            PermissionRequest request = pendingMicRequest;
+            pendingMicRequest = null;
+            if (request == null) {
+                return;
+            }
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            } else {
+                request.deny();
+            }
         }
     }
 
@@ -340,6 +476,15 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (serviceBound) {
+            try {
+                unbindService(playbackConnection);
+            } catch (Exception ignored) {
+            }
+            serviceBound = false;
+        }
+        stopService(new Intent(this, PlaybackService.class));
+
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
                     (android.window.OnBackInvokedCallback) backCallback);
