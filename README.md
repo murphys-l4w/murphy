@@ -20,12 +20,13 @@ If only one of you is online, that one listens — the other joins later *at the
   YouTube embed cropped to fill the square, so it stays ≥200×200 and clickable), then the current
   title/artist, seek bar, a pill transport row (play/pause flanked by prev/next, shuffle, repeat),
   and below that the secondary buttons (save to Our album, queue, mic) with the Lyrics / Notes tabs
-  at the bottom, all in the monochrome black-and-white theme by default. The chevron on the
-  artwork expands the player to a full-screen now-playing view (big picture, big controls, panels
-  inline) and minimizes it back. On phones the stack sticks under the top bar; landscape phones
-  switch back to picture-left / controls-right so nothing gets taller than the screen. If YouTube
-  refuses to embed a track, the stage shows the track's cover art with an "unavailable" caption
-  instead of a black box.
+  at the bottom, all in the monochrome black-and-white theme by default. The chevron expands the
+  player to a full-screen now-playing view (big picture, big controls, panels inline) and minimizes
+  it back. On phones the player collapses to a slim bar (artwork thumb, title, mic, play and the
+  expand chevron) so the browsing sections fill the screen; tablets keep the stack under the top
+  bar; landscape phones switch back to picture-left / controls-right so nothing gets taller than
+  the screen. If YouTube refuses to embed a track, the stage shows the track's cover art with an
+  "unavailable" caption instead of a black box.
 - Clicking a song resolves it to its YouTube video. Several independent Piped/Invidious search
   fronts are queried together, candidates are ranked (title + artist + duration; karaoke, covers,
   live and sped-up versions are demoted), and YouTube oEmbed checks that the winner may be embedded.
@@ -51,17 +52,17 @@ If only one of you is online, that one listens — the other joins later *at the
   browses at your own pace and your scroll position is never moved by the other person.
 - **Menu** — Home, Search, Album, History, Queue and the accent color live in the **☰** menu.
   Secondary actions use icon-only controls; each track row has a single **⋯** action menu.
-- **Look** — dark glass panels over a blurred cover-art ambient backdrop (the top chart colours the
-  home screen before anything plays, then the current song's artwork takes over), pill buttons,
-  rounded album cards with hover play, and a stacked player column on desktop with the square
-  artwork on top, floating pill controls beneath it and the tool buttons / tabs below those.
+- **Look** — the clean CLI theme by default: JetBrains Mono, white on black, thin borders,
+  square panels, a `$` prompt in the search line, `~/` path labels in the menu and `#` section
+  headings. The accent picker in the menu switches to the modern glass look with colour accents
+  (white, amber, cyan, violet, pink) and back to CLI.
 - **Search & shortcuts** — the search bar accepts plain text, and the old power commands still
   work from it (`play …`, `next`, `note …`, `theme …`). `/` focuses search from anywhere;
   Space/`n`/`p`/`s`/`r`/`l`/`m`/`f` shortcuts still work (`f` expands or minimizes the player).
 
 ## Voice — talk to each other (mic on/off)
 
-The **mic** button in the player column (or `mic on` / `mic off` / `mic`, or the `m` key)
+The **mic** button in the player (or `mic on` / `mic off` / `mic`, or the `m` key)
 opens your microphone; press it again to close it. It is **off by default** and either of you
 can toggle your own independently. A dot next to the button shows when your partner's mic is on.
 

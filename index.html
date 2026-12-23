@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="white">
+<html lang="en" data-theme="cli">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,7 +7,7 @@
 <meta name="description" content="Murphy is a private shared-room music player for two people: one queue, one YouTube player on screen, a shared album and notes. No solo mode.">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2309090b'/%3E%3Cpath d='M25 20l20 12-20 12z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=4.3">
+<link rel="stylesheet" href="css/style.css?v=4.8">
 </head>
 <body>
 <div id="ambient"></div>
@@ -47,7 +47,7 @@
     <div class="gate-brand"><span class="brand-mark"><svg class="ic"><use href="#i-music"/></svg></span><span>murphy</span></div>
     <h1>Join your room</h1>
     <p class="gate-sub">One shared queue, for the two of you.</p>
-    <label>Your name<input id="gateName" autocomplete="off" maxlength="30" placeholder="e.g. Alex" required></label>
+    <label>Your name<input id="gateName" autocomplete="username" maxlength="30" placeholder="ravenSapling or caseyTree" required></label>
     <label>Room code<input id="gateCode" type="password" autocomplete="current-password" placeholder="The passphrase you both set" required></label>
     <p id="gateError" class="gate-error" hidden></p>
     <button type="submit" class="btn btn-acc gate-btn"><svg class="ic"><use href="#i-play"/></svg> Enter room</button>
@@ -175,6 +175,7 @@
         <button class="icon-btn big" data-act="next" title="Next"><svg class="ic"><use href="#i-next"/></svg></button>
         <button class="icon-btn" data-act="repeat" title="Repeat: off, all, one"><svg class="ic"><use href="#i-repeat"/></svg><em class="rep-badge" hidden>1</em></button>
       </div>
+      <button id="pcMiniExpand" class="pc-mini-expand" type="button" aria-label="Open the full player" title="Open the full player"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
 
       <div class="pc-toolbar">
         <span class="vol-wrap"><svg class="ic dim-ic"><use href="#i-volume"/></svg><input type="range" id="volume" min="0" max="100" value="80" aria-label="Volume"></span>
@@ -220,7 +221,8 @@
   <div class="side-settings">
     <p class="nav-h">Accent</p>
     <div class="themes" id="themePicker">
-      <button data-theme-val="white" class="th th-white active" title="Black &amp; white"></button>
+      <button data-theme-val="cli" class="th th-cli active" title="CLI"></button>
+      <button data-theme-val="white" class="th th-white" title="White"></button>
       <button data-theme-val="amber" class="th th-amber" title="Amber"></button>
       <button data-theme-val="cyan" class="th th-cyan" title="Cyan"></button>
       <button data-theme-val="violet" class="th th-violet" title="Violet"></button>
@@ -274,6 +276,6 @@
 </div>
 
 <div id="toast" role="status"></div>
-<script src="js/app.js?v=4.4"></script>
+<script src="js/app.js?v=4.9"></script>
 </body>
 </html>

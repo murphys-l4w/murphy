@@ -49,6 +49,7 @@ public class PlaybackService extends Service {
     private static final String ACTION_NEXT = "com.murphy.sharedroom.NEXT";
     private static final String ACTION_PREV = "com.murphy.sharedroom.PREV";
     private static final int NOTIFICATION_ID = 1;
+    private static final long WAKE_TIMEOUT_MS = 15 * 60 * 1000L;
 
     private final IBinder binder = new LocalBinder();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -66,6 +67,7 @@ public class PlaybackService extends Service {
     private boolean playing;
     private long positionMs;
     private boolean foreground;
+    private boolean destroyed;
 
     @Override
     public void onCreate() {
@@ -101,6 +103,7 @@ public class PlaybackService extends Service {
         });
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
                 | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        session.setSessionActivity(openAppIntent());
         session.setActive(true);
 
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
@@ -269,7 +272,7 @@ public class PlaybackService extends Service {
             }
             Bitmap result = bitmap;
             main.post(() -> {
-                if (url.equals(artworkUrl)) {
+                if (!destroyed && url.equals(artworkUrl)) {
                     artwork = result;
                     publishState();
                     refreshNotification();
@@ -279,9 +282,9 @@ public class PlaybackService extends Service {
     }
 
     private void acquireWakeLock() {
-        if (!wakeLock.isHeld()) {
-            wakeLock.acquire();
-        }
+        // Renewable timeout: each state update while playing extends it, so a frozen
+        // WebView can never hold the CPU awake forever.
+        wakeLock.acquire(WAKE_TIMEOUT_MS);
     }
 
     private void releaseWakeLock() {
@@ -298,6 +301,7 @@ public class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         releaseWakeLock();
         if (session != null) {
             session.setActive(false);

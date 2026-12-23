@@ -17,7 +17,9 @@ const cleanArtist = a => String(a || '').split(',')[0].split('&')[0].split(/\sfe
 const slug = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const noteKey = t => t ? `${slug(cleanArtist(t.artist)) || 'unknown'}::${slug(cleanTitle(t.title)) || 'unknown'}` : '';
 const PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#17171a"/><circle cx="200" cy="200" r="58" fill="none" stroke="#3f3f46" stroke-width="3"/><text x="200" y="246" font-family="system-ui,sans-serif" font-size="132" fill="#52525b" text-anchor="middle">&#9834;</text></svg>');
-const THEMES = ['white', 'amber', 'cyan', 'violet', 'pink'];
+const THEMES = ['cli', 'white', 'amber', 'cyan', 'violet', 'pink'];
+const ROOM_NAMES = ['ravenSapling', 'caseyTree'];   // the only two people in this room
+const canonicalName = raw => ROOM_NAMES.find(n => n.toLowerCase() === String(raw || '').trim().toLowerCase()) || null;
 const isMobile = () => matchMedia('(max-width:1024px), (hover:none) and (pointer:coarse)').matches;
 
 /* ── identity + room state ─────────────────────────────────────── */
@@ -510,6 +512,8 @@ async function apiGet() {
 function expectedPos(state) {
   let p = state.positionSec || 0;
   if (state.status === 'playing' && state.anchorAt) p += (((state.serverNow || Date.now())) - state.anchorAt) / 1000;
+  const dur = (S.current && S.current.durationSec) || 0;
+  if (dur > 0) p = Math.min(p, dur);   // a stale anchor must never run past the end of the song
   return Math.max(0, p);
 }
 function applyState(state) {
@@ -533,12 +537,14 @@ function applyState(state) {
     const changed = !S.current || S.current.id !== st.id || S.current.videoId !== st.videoId;
     S.current = { ...st };
     if (changed) {
+      S._staleHold = false;
       S.lyrics = null; S.lyricsFor = null; syncLyrics._last = -1;
       loadCurrentVideo(state);
       if (st.id !== prevId) fetchLyrics(st);
       // notes follow the room unless you deliberately selected another song
       if (!S.selected || S.selected.id === prevId || S.selected.id === st.id) S.selected = { ...st };
     }
+    if (state.status !== 'playing') S._staleHold = false;
     if (!ownAction) syncPlayback(state);
   } else if (st && !S.current) {
     S.current = { ...st };
@@ -560,6 +566,7 @@ function applyState(state) {
   }
 }
 function syncPlayback(state) {
+  if (S._staleHold) return;   // parked at 0 after a stale anchor; wait for a real action
   if (!ytReady || !ytPlayer || !S.current || !S.current.videoId) return;
   if (loadedVideoId !== S.current.videoId) { loadCurrentVideo(state); return; }
   const exp = expectedPos(state);
@@ -605,12 +612,13 @@ let _lastRoomState = null;
 const lastRoomState = () => _lastRoomState;
 function onYTState(e) {
   const st = e.data;
-  if (st === 1) { hideYtFallback(); const n = $('#embedNotice'); if (n) n.hidden = true; ytPlaying = true; updatePlayerUI(); startYTTick(); }
-  else if (st === 2) { ytPlaying = false; updatePlayerUI(); }
+  if (st === 1) { hideYtFallback(); const n = $('#embedNotice'); if (n) n.hidden = true; ytPlaying = true; updatePlayerUI(); startYTTick(); updateMediaPosition(); }
+  else if (st === 2) { ytPlaying = false; updatePlayerUI(); updateMediaPosition(); }
   else if (st === 3) { hideYtFallback(); startYTTick(); }
   else if (st === 0) {
     ytPlaying = false; updatePlayerUI();
     if (!S.current) return;   // the room's track was cleared — stopping must not auto-advance
+    if (S._staleHold) return; // parked at 0 after a stale anchor, not a real finish
     const vid = (ytPlayer.getVideoData() || {}).video_id;
     if (S.current && S.current.videoId && vid && vid !== S.current.videoId) return;
     if (S.repeat === 2) { seekTo(0); apiPost('seek', { positionSec: 0, trackId: S.current?.id }); }
@@ -640,7 +648,12 @@ function onYTError(e) {
   showYtFallback(t);
   ytPlaying = false; updatePlayerUI();
 }
-function paintRange(el, pct) { if (el) el.style.setProperty('--fill', Math.max(0, Math.min(100, +pct || 0)) + '%'); }
+function paintRange(el, pct, buf) {
+  if (!el) return;
+  const fill = Math.max(0, Math.min(100, +pct || 0));
+  el.style.setProperty('--fill', fill + '%');
+  if (buf !== undefined) el.style.setProperty('--buf', Math.max(fill, Math.min(100, +buf || 0)) + '%');
+}
 function startYTTick() {
   if (ytTickTimer) return;
   ytTickTimer = setInterval(() => {
@@ -648,10 +661,15 @@ function startYTTick() {
     let now = 0, d = 0;
     try { now = ytPlayer.getCurrentTime() || 0; d = ytPlayer.getDuration() || 0; } catch { return; }
     ytLastPos = now;
-    if (!seeking) { const sv = d ? (now / d) * 1000 : 0; $('#seek').value = sv; paintRange($('#seek'), sv / 10); }
+    if (!seeking) {
+      const sv = d ? (now / d) * 1000 : 0; $('#seek').value = sv;
+      let loaded = 0; try { loaded = (ytPlayer.getVideoLoadedFraction() || 0) * 100; } catch {}
+      paintRange($('#seek'), sv / 10, loaded);
+    }
     $('#curTime').textContent = fmt(now);
     if (d) $('#durTime').textContent = fmt(d);
     syncLyrics(now);
+    if (Math.abs(now - (updateMediaPosition._at ?? -9)) >= 1) { updateMediaPosition._at = now; updateMediaPosition(); }
   }, 250);
 }
 const isPlayingNow = () => ytPlaying;
@@ -667,11 +685,18 @@ function loadCurrentVideo(state) {
   if (loadedVideoId === t.videoId) { if (state) syncPlayback(state); return; }
   loadedVideoId = t.videoId;
   const notice = $('#embedNotice'); if (notice) notice.hidden = true;
-  const startAt = state ? expectedPos(state) : 0;
+  let startAt = state ? expectedPos(state) : 0;
+  const dur = t.durationSec || 0;
+  // Reopened long after everyone left: the room anchor has run past the end of the song.
+  // Seeking there makes YouTube end instantly and the room auto-advance (play/reset/play).
+  // Park on the track at 0 instead, until you press play.
+  const staleAnchor = !!(state && state.status === 'playing' && dur > 0 && startAt >= dur - 2);
+  if (staleAnchor) { S._staleHold = true; startAt = 0; }
   try {
-    if (state && state.status !== 'playing') ytPlayer.cueVideoById(t.videoId, startAt);
+    if (staleAnchor || (state && state.status !== 'playing')) ytPlayer.cueVideoById(t.videoId, startAt);
     else ytPlayer.loadVideoById(t.videoId, startAt);
   } catch {}
+  if (staleAnchor) { ytPlaying = false; }
   if (t.durationSec) { $('#durTime').textContent = fmt(t.durationSec); }
   updatePlayerUI();
 }
@@ -697,10 +722,12 @@ async function playResolvedTrack(track, queue, qIndex, expectedKey, opts = {}) {
     }
   }
   S.current = full; S.qIndex = qIndex;
+  S._staleHold = false;
   if (queue) S.queue = queue.map(x => x.id === full.id ? full : x);
   S.roomStatus = 'playing';
   loadedVideoId = null; loadCurrentVideo(null);
   setSelected(full);
+  fetchLyrics(full);   // the local starter needs lyrics too, not just clients hearing it remotely
   updatePlayerUI(); refreshRowStates(); renderQueue(false);
   const payload = { track: full, qIndex };
   if (queue) payload.queue = S.queue;
@@ -738,6 +765,7 @@ async function advance(dir, auto = false) {
 function autoAdvance() { advance(1, true); }
 function togglePlay() {
   if (!S.current) { toast('nothing in the room yet — play any song'); return; }
+  S._staleHold = false;   // a real press always wins over the parked stale anchor
   if (ytFailed) { toast('YouTube player blocked in this browser/network'); return; }
   if (!ytReady) { toast('player still loading…'); return; }
   if (ytPlaying) { ytPlayer.pauseVideo(); apiPost('pause', { positionSec: getPos(), trackId: S.current?.id }); }
@@ -775,19 +803,39 @@ function parseLRC(text) {
 }
 function renderLyrics(data, plain) {
   const box = $('#lyricsBox'); if (!box) return;
+  syncLyrics._last = -1;
   if (!data?.length) {
+    S.lyrics = null; S.lyricsPlain = false;
     box.innerHTML = `<p class="dim">No lyrics found for this track.</p>`;
     return;
   }
   S.lyrics = data; S.lyricsPlain = plain;
   box.innerHTML = data.map((l, i) => `<p data-ly="${i}" data-t="${plain ? -1 : l.t}">${esc(l.text || '♪')}</p>`).join('');
 }
+// pick the LRCLIB entry that belongs to the version actually playing:
+// synced first, then the closest duration (a live/remix version has different lyrics timing)
+function bestLyricMatch(items, t) {
+  const withLyr = (items || []).filter(x => x && (x.syncedLyrics || x.plainLyrics));
+  if (!withLyr.length) return null;
+  const synced = withLyr.filter(x => x.syncedLyrics);
+  const pool = synced.length ? synced : withLyr;
+  const dur = t && t.durationSec;
+  if (dur) pool.sort((a, b) => Math.abs((a.duration || 1e9) - dur) - Math.abs((b.duration || 1e9) - dur));
+  return pool[0];
+}
+const lyricTitle = title => cleanTitle(title)
+  .replace(/\s*[\[(].*?[\])]\s*/g, ' ')
+  .replace(/\s*-\s*(live|remix|acoustic|version|edit|single|radio).*$/i, '')
+  .trim();
+let lyricsReq = 0;
 async function fetchLyrics(t) {
   if (!t || S.lyricsFor === t.id) return;
   S.lyricsFor = t.id;
+  const ticket = ++lyricsReq;
+  const fresh = () => ticket === lyricsReq && S.current && S.current.id === t.id;
   const box = $('#lyricsBox');
-  if (box && $('#tabLyricsBtn')?.classList.contains('active')) box.innerHTML = `<p class="dim">Fetching lyrics…</p>`;
-  const title = cleanTitle(t.title), artist = cleanArtist(t.artist);
+  if (box) box.innerHTML = `<p class="dim">Fetching lyrics…</p>`;
+  const title = lyricTitle(t.title), artist = cleanArtist(t.artist);
   const tries = [
     `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}&album_name=${encodeURIComponent(t.album || '')}&duration=${t.durationSec || ''}`,
     `https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`,
@@ -795,14 +843,14 @@ async function fetchLyrics(t) {
   for (const url of tries) {
     try {
       const j = await fetchJSON(url, 8000);
-      const items = Array.isArray(j) ? j : [j];
-      const pick = items.find(x => x.syncedLyrics) || items.find(x => x.plainLyrics);
+      if (!fresh()) return;               // a newer track took over while this was loading
+      const pick = bestLyricMatch(Array.isArray(j) ? j : [j], t);
       if (!pick) continue;
       if (pick.syncedLyrics) { const parsed = parseLRC(pick.syncedLyrics); if (parsed.length) { renderLyrics(parsed, false); return; } }
       if (pick.plainLyrics) { renderLyrics(pick.plainLyrics.split('\n').map(text => ({ t: -1, text })), true); return; }
     } catch {}
   }
-  renderLyrics(null);
+  if (fresh()) { S.lyricsFor = null; renderLyrics(null); }   // let a later open retry
 }
 function syncLyrics(nowSec) {
   if (!S.lyrics || S.lyricsPlain) return;
@@ -955,7 +1003,7 @@ function updatePlayerUI() {
     $('#pcAlbum').textContent = '';
     $('#pcAlbumLabel').textContent = 'album';
     const ab = $('#pcAlbumBtn'); if (ab) ab.classList.remove('in-album');
-    const sk = $('#seek'); if (sk) { sk.value = 0; paintRange(sk, 0); }
+    const sk = $('#seek'); if (sk) { sk.value = 0; paintRange(sk, 0, 0); }
     hideYtFallback();
     return;
   }
@@ -977,6 +1025,18 @@ function updateMediaSession() {
     navigator.mediaSession.setActionHandler('stop', () => togglePlay());
     navigator.mediaSession.setActionHandler('seekbackward', () => { const v = Math.max(0, getPos() - 10); seekTo(v); apiPost('seek', { positionSec: v, trackId: S.current?.id }); });
     navigator.mediaSession.setActionHandler('seekforward', () => { const v = getPos() + 10; seekTo(v); apiPost('seek', { positionSec: v, trackId: S.current?.id }); });
+    navigator.mediaSession.setActionHandler('seekto', d => { if (d && d.seekTime != null) { seekTo(d.seekTime); apiPost('seek', { positionSec: d.seekTime, trackId: S.current?.id }); } });
+  } catch {}
+}
+// keep the OS lock-screen / notification controls in step with the room player
+function updateMediaPosition() {
+  if (!('mediaSession' in navigator) || !S.current) return;
+  try { navigator.mediaSession.playbackState = ytPlaying ? 'playing' : 'paused'; } catch {}
+  try {
+    if (!navigator.mediaSession.setPositionState) return;
+    const dur = getDur() || S.current.durationSec || 0;
+    if (!dur) return;
+    navigator.mediaSession.setPositionState({ duration: dur, position: Math.min(Math.max(0, getPos()), dur), playbackRate: 1 });
   } catch {}
 }
 
@@ -1142,8 +1202,20 @@ async function micStart() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   } catch (e) {
-    toast(e && e.name === 'NotAllowedError' ? 'mic permission denied' : 'could not open the mic');
-    return false;
+    const hard = e && ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'SecurityError'].includes(e.name);
+    if (!hard) {
+      // some browsers/devices reject the tuned constraints even though plain audio works
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      catch (e2) { e = e2; }
+    }
+    if (!stream) {
+      toast(e && e.name === 'NotAllowedError' ? 'mic permission denied'
+        : e && e.name === 'NotFoundError' ? 'no microphone found on this device'
+        : e && e.name === 'NotReadableError' ? 'the mic is busy in another app'
+        : e && e.name === 'SecurityError' ? 'the browser blocked the mic here'
+        : 'could not open the mic');
+      return false;
+    }
   }
   RTC.local = stream;
   RTC.on = true;
@@ -1259,6 +1331,7 @@ const PLAYER_FULL_KEY = 'murphy_player_full';
 function setPlayerFull(on, persist = true) {
   on = !!on;
   document.body.classList.toggle('player-full', on);
+  document.body.classList.toggle('player-mini', !on);
   const b = $('#pcFullBtn');
   if (b) {
     b.setAttribute('aria-pressed', String(on));
@@ -1613,7 +1686,7 @@ async function runCommand(raw) {
   }
 }
 function applyTheme(name) {
-  name = THEMES.includes(name) ? name : 'white';
+  name = THEMES.includes(name) ? name : 'cli';
   document.documentElement.dataset.theme = name;
   save('murphy_theme', name);
   $$('#themePicker .th').forEach(b => b.classList.toggle('active', b.dataset.themeVal === name));
@@ -1656,7 +1729,7 @@ function showGate(msg) {
   try { if (ytPlayer && ytReady) ytPlayer.pauseVideo(); } catch {}
   const g = $('#gate'); g.hidden = false;
   if (msg) { const e = $('#gateError'); e.hidden = false; e.textContent = msg; }
-  if (ME) { $('#gateName').value = ME.name || ''; }
+  if (ME) { $('#gateName').value = ME.name || ''; $('#gateCode').value = ME.code || ''; }
   setTimeout(() => $('#gateName').focus(), 60);
 }
 async function joinRoom(name, code, clientId) {
@@ -1707,11 +1780,17 @@ function bindUI() {
   $('#brandHome')?.addEventListener('click', () => { setMenu(false); goTo({ page: 'home', genre: S.genre || '' }); });
   $('#sheetClose')?.addEventListener('click', () => closePcTabs());
   $('#pcFullBtn')?.addEventListener('click', togglePlayerFull);
+  $('#pcMiniExpand')?.addEventListener('click', () => setPlayerFull(true));
   // gate
   $('#gateForm').addEventListener('submit', async e => {
     e.preventDefault();
-    const name = $('#gateName').value.trim(), code = $('#gateCode').value.trim();
-    if (!name || !code) return;
+    const name = canonicalName($('#gateName').value), code = $('#gateCode').value.trim();
+    if (!name) {
+      const err = $('#gateError');
+      err.hidden = false; err.textContent = `this room is only for ${ROOM_NAMES.join(' and ')}`;
+      return;
+    }
+    if (!code) return;
     $('#gateError').hidden = true;
     await joinRoom(name, code);
   });
@@ -1777,6 +1856,7 @@ function bindUI() {
   seek.addEventListener('input', () => { const d = getDur() || S.current?.durationSec || 0; if (d) $('#curTime').textContent = fmt(d * seek.value / 1000); paintRange(seek, seek.value / 10); });
   seek.addEventListener('change', () => {
     seeking = false;
+    S._staleHold = false;
     const d = getDur() || S.current?.durationSec || 0;
     if (d) { const v = d * seek.value / 1000; seekTo(v); apiPost('seek', { positionSec: v, trackId: S.current?.id }); }
   });
@@ -1904,18 +1984,24 @@ function bootLog() {
 
 /* ── init ──────────────────────────────────────────────────────── */
 (async function init() {
-  // bring back the black-and-white default once, even if a colour theme was saved earlier
-  if (!load('murphy_bw_v1', false)) { save('murphy_bw_v1', true); save('murphy_theme', 'white'); }
-  applyTheme(load('murphy_theme', 'white'));
+  // bring back the clean CLI theme once, even if another theme was saved earlier
+  if (!load('murphy_cli_v1', false)) { save('murphy_cli_v1', true); save('murphy_theme', 'cli'); }
+  applyTheme(load('murphy_theme', 'cli'));
   bindUI();
   setPlayerFull(load(PLAYER_FULL_KEY, false), false);
   initYT();
   bootLog();
   loadHome().catch(() => { const el = $('#trendingList'); if (el) el.innerHTML = '<p class="dim pad">Couldn’t load charts — check your connection.</p>'; });
   renderPresence(); renderSidebarAlbum(); renderQueue(false);
-  if (ME && ME.clientId && ME.code) {
-    const ok = await joinRoom(ME.name, ME.code, ME.clientId);
-    if (!ok) showGate('could not join with saved details — check name & room code');
+  if (ME && !canonicalName(ME.name)) { localStorage.removeItem('murphy_identity'); ME = null; }   // an old name can no longer join
+  const savedName = ME && canonicalName(ME.name);
+  if (ME && ME.clientId && ME.code && savedName) {
+    // one-time login: reuse the saved identity, retrying once on a flaky connection
+    let ok = await joinRoom(savedName, ME.code, ME.clientId);
+    if (!ok && navigator.onLine) { await new Promise(r => setTimeout(r, 1500)); ok = await joinRoom(savedName, ME.code, ME.clientId); }
+    if (!ok) showGate('could not join with saved details — retry below');
+  } else if (ME && !savedName && ME.code) {
+    showGate('pick your name: ravenSapling or caseyTree');
   } else {
     showGate();
   }

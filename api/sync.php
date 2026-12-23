@@ -138,6 +138,15 @@ if (defined('ROOM_CODE') && strpos(ROOM_CODE, 'CHANGE_ME') === 0 && $method === 
 $clientId = cleanText($body['clientId'] ?? '', 64);
 $name = cleanText($body['name'] ?? '', 30);
 $action = cleanText($body['action'] ?? '', 32);
+// only the two of you can be in this room (case-insensitive, stored in its exact spelling)
+$ALLOWED_NAMES = defined('ALLOWED_NAMES') ? ALLOWED_NAMES : ['ravenSapling', 'caseyTree'];
+$canonicalName = null;
+foreach ($ALLOWED_NAMES as $allowed) { if (strcasecmp((string)$allowed, $name) === 0) { $canonicalName = (string)$allowed; break; } }
+if ($method === 'POST' && $canonicalName === null) {
+    flock($h, LOCK_UN); fclose($h);
+    out(['error' => 'only ' . implode(' and ', $ALLOWED_NAMES) . ' can join this room'], 403);
+}
+if ($canonicalName !== null) $name = $canonicalName;
 $seqChanged = false;
 $respExtra = [];
 

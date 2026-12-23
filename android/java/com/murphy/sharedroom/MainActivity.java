@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
      * Bump on every release: InfinityFree serves index.html with a 30-day cache,
      * so a stale WebView cache would keep showing an old version of the site.
      */
-    private static final int CACHE_GENERATION = 3;
+    private static final int CACHE_GENERATION = 4;
 
     /** Mirrors the web player into the native media session and drives it back. */
     private static final String BRIDGE_JS =
@@ -224,7 +224,7 @@ public class MainActivity extends Activity {
         // normal Chrome-like UA while keeping the real engine underneath.
         settings.setUserAgentString(settings.getUserAgentString()
                 .replace("; wv", "")
-                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/2.6.1");
+                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/3.1");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -362,7 +362,11 @@ public class MainActivity extends Activity {
         serviceBinding = true;
         Intent intent = new Intent(this, PlaybackService.class);
         try {
-            startService(intent);
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
         } catch (Exception ignored) {
             // Background start restrictions - the bound service below still works.
         }
@@ -475,6 +479,9 @@ public class MainActivity extends Activity {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
             } else {
+                if (pendingMicRequest != null) {
+                    pendingMicRequest.deny();   // a newer request supersedes the pending one
+                }
                 pendingMicRequest = request;
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
             }

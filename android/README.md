@@ -19,6 +19,13 @@ Uses the Android SDK build-tools directly (no Gradle). The output goes to
 
 ## Versions
 
+- **3.1** - background playback hardening: the wake lock now has a renewable timeout
+  (no runaway battery drain if the page freezes), the service is started with the
+  proper foreground-service API, the media session has a launch intent, and a
+  superseded microphone request is denied instead of leaked. Website-side (same
+  release): room names restricted to ravenSapling/caseyTree (server-enforced),
+  one-tap rejoin with the saved identity and seek-bar effects (buffered segment,
+  pulsing thumb while playing).
 - **2.6.1** - fixes unintended auto-pause and occasional auto-restart of playback.
   The playback service used to request audio focus itself, which stole focus from
   the WebView's YouTube player (it paused) and then the room sync resumed it. It no
