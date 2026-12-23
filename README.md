@@ -48,8 +48,11 @@ If only one of you is online, that one listens — the other joins later *at the
   delete their own** (enforced server-side, not just in the UI). On phones/tablets Notes and Lyrics
   slide in directly under the player with no dim layer.
 - **History** — every shared play lands in History for both.
-- **Presence** — the green pill in the top bar shows who's online. No screen mirroring: each of you
-  browses at your own pace and your scroll position is never moved by the other person.
+- **Presence** — the green pill in the top bar shows who's online. The room only accepts the two
+  of you: **ravenSapling** and **caseyTree** (enforced by the server; change the list in
+  `api/sync.php`'s `$ALLOWED_NAMES` default or define `ALLOWED_NAMES` in `config.php`).
+  No screen mirroring: each of you browses at your own pace and your scroll position is never
+  moved by the other person.
 - **Menu** — Home, Search, Album, History, Queue and the accent color live in the **☰** menu.
   Secondary actions use icon-only controls; each track row has a single **⋯** action menu.
 - **Look** — the clean CLI theme by default: JetBrains Mono, white on black, thin borders,
@@ -75,6 +78,12 @@ can toggle your own independently. A dot next to the button shows when your part
   peer-to-peer connections (some strict NATs), voice can't connect without a TURN relay.
 - **Headphones recommended** — two open speakers facing two open mics will echo.
 - Setup syncs over short polling, so connecting takes a few seconds; the audio itself is live.
+- **Background playback** — the Android app in `android/` keeps a foreground media service and a
+  wake lock so the room keeps playing with the screen off or the app in the background, and its
+  notification / lock-screen controls drive the player. In a browser, the player mirrors itself
+  into the OS media session (metadata, play/pause, next/prev, seek, position) so lock-screen
+  controls work where the browser allows it; mobile browsers may still stop a YouTube embed when
+  the screen locks.
 
 ## Deploy on InfinityFree (free)
 
@@ -125,6 +134,13 @@ bash android/build.sh     # needs the Android SDK build-tools + a JDK
 
 The signed APK is written to `murphy.apk` in the repo root. See
 `android/README.md` for details (and keep the signing keystore safe).
+
+In-app updates: the app reads `update.json` from the deployed site
+(`https://murphysl4w.rf.gd/update.json`) and, when its `versionCode` is newer
+than the installed app, offers to download and install the APK from
+`https://murphysl4w.rf.gd/murphy.apk`. When releasing, upload the new APK and
+an `update.json` with the matching `versionCode`/`versionName` to the site
+root (releases are still posted on GitHub as an archive).
 
 ## Files
 

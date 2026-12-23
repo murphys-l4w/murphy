@@ -1268,7 +1268,7 @@ window.addEventListener('pagehide', () => {
 /* ── queue rendering ───────────────────────────────────────────── */
 function queueRowHTML(t, i) {
   return `<div class="qrow ${i === S.qIndex ? 'current' : ''}" data-qrow="${i}">
-    <img src="${esc(t.cover || PLACEHOLDER)}" alt="" onerror="this.src='${PLACEHOLDER}'">
+    <img src="${esc(t.cover || PLACEHOLDER)}" alt="" loading="lazy" decoding="async" onerror="this.src='${PLACEHOLDER}'">
     <span class="q-meta"><strong>${esc(t.title)}</strong><small>${esc(t.artist)}${t.album ? ' · ' + esc(t.album) : ''}</small></span>
     ${i === S.qIndex ? '<span class="eq"><i></i><i></i><i></i></span>' : ''}
     <button class="q-del" data-qdel="${i}" title="Remove from shared queue"><svg class="ic"><use href="#i-x"/></svg></button></div>`;
@@ -1508,7 +1508,7 @@ async function openArtist(a, opts = {}) {
   if (ticket !== S._detailSeq) return;
   const cover = a.cover || songs[0]?.cover || PLACEHOLDER;
   shellDetail(`<div class="detail-hero">
-      <img class="big-cover round" src="${esc(cover)}" onerror="this.src='${PLACEHOLDER}'">
+      <img class="big-cover round" src="${esc(cover)}" loading="lazy" decoding="async" onerror="this.src='${PLACEHOLDER}'">
       <div class="detail-meta"><p class="kicker">ARTIST</p><h1>${esc(name)}</h1>
       <p>${a.genre ? esc(a.genre) + ' · ' : ''}${songs.length} top tracks · ${albums.length} albums</p>
       <div class="detail-actions"><button class="btn btn-acc" id="dPlay"><svg class="ic"><use href="#i-play"/></svg> play for the room</button>
@@ -1532,7 +1532,7 @@ async function openAlbum(al, opts = {}) {
   if (ticket !== S._detailSeq) return;
   const cover = al.cover || tracks[0]?.cover || PLACEHOLDER;
   shellDetail(`<div class="detail-hero">
-      <img class="big-cover" src="${esc(cover)}" onerror="this.src='${PLACEHOLDER}'">
+      <img class="big-cover" src="${esc(cover)}" loading="lazy" decoding="async" onerror="this.src='${PLACEHOLDER}'">
       <div class="detail-meta"><p class="kicker">ALBUM</p><h1>${esc(al.title)}</h1>
       <p>by <span class="t-artist" id="dArtistLink" style="cursor:pointer" data-artistname="${esc(al.artist)}">${esc(al.artist)}</span> · ${tracks.length} tracks</p>
       <div class="detail-actions"><button class="btn btn-acc" id="dPlay"><svg class="ic"><use href="#i-play"/></svg> play for the room</button>
@@ -1545,7 +1545,7 @@ async function openAlbum(al, opts = {}) {
 }
 function renderListDetail({ title, kicker, subtitle, tracks, listId, cover, emptyMsg }) {
   shellDetail(`<div class="detail-hero">
-      ${cover ? `<img class="big-cover" src="${esc(cover)}" onerror="this.src='${PLACEHOLDER}'">` : `<img class="big-cover" src="${PLACEHOLDER}">`}
+      ${cover ? `<img class="big-cover" src="${esc(cover)}" loading="lazy" decoding="async" onerror="this.src='${PLACEHOLDER}'">` : `<img class="big-cover" src="${PLACEHOLDER}">`}
       <div class="detail-meta"><p class="kicker">${esc(kicker)}</p><h1>${esc(title)}</h1><p>${esc(subtitle)}</p>
       <div class="detail-actions">
         <button class="btn btn-acc" id="dPlay"><svg class="ic"><use href="#i-play"/></svg> play for the room</button>

@@ -3,20 +3,25 @@ package com.murphy.sharedroom;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -41,6 +46,9 @@ import android.widget.Toast;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URISyntaxException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,7 +69,7 @@ public class MainActivity extends Activity {
      * Bump on every release: InfinityFree serves index.html with a 30-day cache,
      * so a stale WebView cache would keep showing an old version of the site.
      */
-    private static final int CACHE_GENERATION = 4;
+    private static final int CACHE_GENERATION = 5;
 
     /** Mirrors the web player into the native media session and drives it back. */
     private static final String BRIDGE_JS =
@@ -118,6 +126,9 @@ public class MainActivity extends Activity {
     private boolean serviceBinding;
     private JSONObject lastPlayerState;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private View updateBanner;
+    private boolean updateChecked;
+    private String pendingUpdateUrl;
 
     private final ServiceConnection playbackConnection = new ServiceConnection() {
         @Override
@@ -224,7 +235,7 @@ public class MainActivity extends Activity {
         // normal Chrome-like UA while keeping the real engine underneath.
         settings.setUserAgentString(settings.getUserAgentString()
                 .replace("; wv", "")
-                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/3.1");
+                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/3.1.1");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -260,7 +271,7 @@ public class MainActivity extends Activity {
         box.addView(prompt);
 
         TextView sub = new TextView(this);
-        sub.setText("shared room for two");
+        sub.setText("one shared room, for the two of you");
         sub.setTypeface(Typeface.MONOSPACE);
         sub.setTextColor(0xFF71717A);
         sub.setTextSize(13);
@@ -387,10 +398,161 @@ public class MainActivity extends Activity {
                 "window.__murphyCommand && __murphyCommand(" + JSONObject.quote(command) + ")", null);
     }
 
+    /* ── in-app updates ────────────────────────────────────────── */
+
+    private long installedVersionCode() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void checkForUpdates() {
+        if (updateChecked || webView == null) {
+            return;
+        }
+        updateChecked = true;
+        final String userAgent = webView.getSettings().getUserAgentString();
+        final long current = installedVersionCode();
+        worker.execute(() -> {
+            JSONObject info = Updater.fetchManifest(userAgent);
+            if (info == null || info.optInt("versionCode") <= current) {
+                return;
+            }
+            runOnUiThread(() -> showUpdateBanner(info));
+        });
+    }
+
+    private void showUpdateBanner(JSONObject info) {
+        if (updateBanner != null || isFinishing()) {
+            return;
+        }
+        final String version = info.optString("versionName", "a new version");
+        final String url = info.optString("url", "");
+        if (!url.startsWith("https://")) {
+            return;
+        }
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), dp(8), dp(8), dp(8));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xFF121214);
+        background.setCornerRadius(dp(14));
+        background.setStroke(dp(1), 0xFF3F3F46);
+        bar.setBackground(background);
+        bar.setElevation(dp(10));
+
+        TextView label = new TextView(this);
+        label.setText("↑ murphy " + version + " available");
+        label.setTextColor(Color.WHITE);
+        label.setTypeface(Typeface.MONOSPACE);
+        label.setTextSize(12);
+        bar.addView(label, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView install = new TextView(this);
+        install.setText("install");
+        install.setTextColor(0xFF09090B);
+        install.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        install.setTextSize(12);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(0xFFFFFFFF);
+        pill.setCornerRadius(dp(99));
+        install.setBackground(pill);
+        install.setPadding(dp(12), dp(6), dp(12), dp(6));
+        install.setOnClickListener(v -> startUpdate(url));
+        bar.addView(install);
+
+        TextView dismiss = new TextView(this);
+        dismiss.setText("×");
+        dismiss.setTextColor(0xFFA1A1AA);
+        dismiss.setTextSize(16);
+        dismiss.setPadding(dp(12), dp(4), dp(6), dp(4));
+        dismiss.setOnClickListener(v -> {
+            root.removeView(bar);
+            updateBanner = null;
+        });
+        bar.addView(dismiss);
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM);
+        params.setMargins(dp(12), dp(12), dp(12), dp(12));
+        root.addView(bar, params);
+        updateBanner = bar;
+    }
+
+    private void startUpdate(String url) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingUpdateUrl = url;
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {
+                pendingUpdateUrl = null;
+            }
+            return;
+        }
+        installUpdate(url);
+    }
+
+    private void installUpdate(String url) {
+        if (webView == null) {
+            return;
+        }
+        final String userAgent = webView.getSettings().getUserAgentString();
+        Toast.makeText(this, "downloading update…", Toast.LENGTH_SHORT).show();
+        worker.execute(() -> {
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            int sessionId = -1;
+            try {
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                sessionId = installer.createSession(params);
+                try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+                    try (InputStream in = Updater.openApk(url, userAgent);
+                         OutputStream out = session.openWrite("murphy-update", 0, -1)) {
+                        if (in == null) {
+                            throw new IOException("download failed");
+                        }
+                        byte[] buffer = new byte[65536];
+                        int n;
+                        while ((n = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, n);
+                        }
+                        session.fsync(out);
+                    }
+                    PendingIntent status = PendingIntent.getBroadcast(this, sessionId,
+                            new Intent(this, InstallReceiver.class),
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+                    session.commit(status.getIntentSender());
+                }
+            } catch (Exception e) {
+                if (sessionId != -1) {
+                    try {
+                        installer.abandonSession(sessionId);
+                    } catch (Exception ignored) {
+                    }
+                }
+                runOnUiThread(() -> Toast.makeText(this, "update failed", Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (pendingUpdateUrl != null
+                && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())) {
+            String url = pendingUpdateUrl;
+            pendingUpdateUrl = null;
+            installUpdate(url);
+        }
     }
 
     @Override
@@ -416,6 +578,7 @@ public class MainActivity extends Activity {
         public void onPageFinished(WebView view, String url) {
             view.evaluateJavascript(BRIDGE_JS, null);
             revealPage();
+            checkForUpdates();
         }
 
         @Override

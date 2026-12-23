@@ -19,6 +19,10 @@ Uses the Android SDK build-tools directly (no Gradle). The output goes to
 
 ## Versions
 
+- **3.1.1** - in-app updates: a banner offers the new version, downloads the APK from the
+  site and hands it to the system installer (respects the "install unknown apps" setting;
+  the update source is `update.json` + `murphy.apk` on the site, GitHub stays the archive).
+  Polish: splash tagline matches the site, guarded receivers.
 - **3.1** - background playback hardening: the wake lock now has a renewable timeout
   (no runaway battery drain if the page freezes), the service is started with the
   proper foreground-service API, the media session has a launch intent, and a
