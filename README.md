@@ -57,8 +57,12 @@ Anyone can use the site: open it, choose **Create a room**, and enter two userna
 passkeys (no email). Each of you then logs in with your own username + passkey; the login is
 remembered on that device for a month. Rooms are stored per couple as `data/rooms/<id>.json`, with
 passkeys kept only as PHP password hashes and each device holding a signed session token. The
-original single room still works exactly as before with its shared room code (`ROOM_CODE` in
-`config.php`): entering your name and that code on the gate joins it.
+original single room still works with its shared room code (`ROOM_CODE` in `config.php`):
+entering your name and that code on the gate joins it. To move that room onto passkeys, choose
+**Claim room** on the gate, enter the old room code plus a username and passkey for each of you:
+its queue, notes, history, album and playback are copied into a new account room, `data/state.json`
+is left untouched as a backup, and the old shared code stops working. A classic room can only be
+claimed once.
 - **Menu** — Home, Search, Album, History, Queue and the accent color live in the **☰** menu.
   Secondary actions use icon-only controls; each track row has a single **⋯** action menu.
 - **Look** — the clean CLI theme by default: JetBrains Mono, white on black, thin borders,

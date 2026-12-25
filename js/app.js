@@ -486,7 +486,7 @@ async function apiPost(action, payload = {}) {
     });
     const j = await r.json().catch(() => ({}));
     if (r.status === 403 && action !== 'join') {
-      if (j && /room code|session/.test(j.error || '')) { showGate(j.error + ' — log in again'); return j; }
+      if (j && /room code|session|passkeys/.test(j.error || '')) { showGate(j.error); return j; }
       toast((j && j.error) || 'not allowed');   // e.g. editing someone else's note
       return j;
     }
@@ -504,7 +504,7 @@ async function apiGet() {
   try {
     const q = ME.token ? 'token=' + encodeURIComponent(ME.token) : 'code=' + encodeURIComponent(ME.code || '');
     const r = await fetch('api/sync.php?' + q);
-    if (r.status === 403) { showGate('session expired or wrong room code — log in again'); return; }
+    if (r.status === 403) { const e = await r.json().catch(() => null); showGate((e && e.error) || 'session expired or wrong room code — log in again'); return; }
     const j = await r.json().catch(() => null);
     if (j) processSignals(j);
     if (j && typeof j.seq === 'number') applyState(j);
@@ -1783,6 +1783,16 @@ async function createRoom(users) {
   enterRoom(r.state);
   return true;
 }
+async function claimRoom(code, users) {
+  const clientId = (ME && ME.clientId) || newClientId();
+  const r = await apiRaw({ action: 'claim_room', code, users, clientId });
+  if (!r) { gateErr('could not reach the room server'); return false; }
+  if (r.error) { gateErr(r.error); return false; }
+  if (!r.token) { gateErr('unexpected reply from the server'); return false; }
+  ME = { clientId, name: r.name, token: r.token };
+  enterRoom(r.state);
+  return true;
+}
 async function resumeSession() {
   if (!ME) return false;
   if (ME.token) {
@@ -1828,17 +1838,21 @@ function bindUI() {
   const syncGateFields = () => {
     $$('#gateLoginFields input').forEach(i => { i.disabled = gateMode !== 'login'; });
     $$('#gateCreateFields input').forEach(i => { i.disabled = gateMode !== 'create'; });
+    $$('#gateClaimFields input').forEach(i => { i.disabled = gateMode !== 'claim'; });
   };
   syncGateFields();
+  const gateSubmitLabels = { login: 'Enter room', create: 'Create room', claim: 'Claim room' };
+  const gateFirstInputs = { login: '#gateName', create: '#createName1', claim: '#claimCode' };
   $$('#gateModes [data-gate]').forEach(b => b.addEventListener('click', () => {
     gateMode = b.dataset.gate;
     $$('#gateModes [data-gate]').forEach(x => x.classList.toggle('active', x === b));
     $('#gateLoginFields').hidden = gateMode !== 'login';
     $('#gateCreateFields').hidden = gateMode !== 'create';
-    const lbl = $('#gateSubmitLabel'); if (lbl) lbl.textContent = gateMode === 'create' ? 'Create room' : 'Enter room';
+    $('#gateClaimFields').hidden = gateMode !== 'claim';
+    const lbl = $('#gateSubmitLabel'); if (lbl) lbl.textContent = gateSubmitLabels[gateMode] || 'Enter room';
     $('#gateError').hidden = true;
     syncGateFields();
-    setTimeout(() => $(gateMode === 'create' ? '#createName1' : '#gateName')?.focus(), 30);
+    setTimeout(() => $(gateFirstInputs[gateMode])?.focus(), 30);
   }));
   $('#gateForm').addEventListener('submit', async e => {
     e.preventDefault();
@@ -1850,6 +1864,14 @@ function bindUI() {
       ];
       if (!users[0].name || !users[0].passkey || !users[1].name || !users[1].passkey) { gateErr('fill both usernames and both passkeys'); return; }
       await createRoom(users);
+    } else if (gateMode === 'claim') {
+      const code = $('#claimCode').value.trim();
+      const users = [
+        { name: $('#claimName1').value.trim(), passkey: $('#claimKey1').value },
+        { name: $('#claimName2').value.trim(), passkey: $('#claimKey2').value },
+      ];
+      if (!code || !users[0].name || !users[0].passkey || !users[1].name || !users[1].passkey) { gateErr('fill the room code, both usernames and both passkeys'); return; }
+      await claimRoom(code, users);
     } else {
       const name = $('#gateName').value.trim(), passkey = $('#gateCode').value;
       if (!name || !passkey) return;
@@ -2059,7 +2081,10 @@ function bootLog() {
     // one-time login: reuse the saved identity, retrying once on a flaky connection
     let ok = await resumeSession();
     if (!ok && navigator.onLine) { await new Promise(r => setTimeout(r, 1500)); ok = await resumeSession(); }
-    if (!ok) showGate('could not rejoin with saved details — log in again');
+    if (!ok) {
+      const e = $('#gateError');
+      if (e && !e.hidden) showGate(); else showGate('could not rejoin with saved details — log in again');
+    }
   } else {
     showGate();
   }

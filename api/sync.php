@@ -1,7 +1,8 @@
 <?php
 // ── Murphy shared-room API (single endpoint, InfinityFree-friendly) ──
-// GET  ?code=ROOM_CODE                      → current shared state
-// POST {code, clientId, name, action, ...}  → apply action, return state
+// GET  ?token=TOKEN | ?code=ROOM_CODE        → current shared state
+// POST {token | code, clientId, name, action, ...} → apply action, return state
+// POST {action:'create_room'|'claim_room'|'login', ...} → couple accounts (no room needed)
 // Storage: data/state.json with flock() — perfect for 2 users, no DB setup.
 declare(strict_types=1);
 
@@ -136,9 +137,7 @@ function findUserRoom(string $name): ?array {
     }
     return null;
 }
-function accountCreate(array $body): void {
-    global $ROOMS_DIR;
-    $users = $body['users'] ?? null;
+function cleanTwoUsers($users): array {
     if (!is_array($users) || count($users) !== 2) out(['error' => 'two usernames and their passkeys are required'], 400);
     $clean = [];
     foreach (array_values($users) as $u) {
@@ -149,15 +148,72 @@ function accountCreate(array $body): void {
         $clean[] = ['name' => $n, 'passkey' => $p];
     }
     if (strcasecmp($clean[0]['name'], $clean[1]['name']) === 0) out(['error' => 'the two usernames must be different'], 400);
+    return $clean;
+}
+function makeRoom(array $clean, array $state, bool $claimed = false): array {
+    $room = ['id' => bin2hex(random_bytes(8)), 'createdAt' => time(), 'authSecret' => bin2hex(random_bytes(32)), 'users' => [], 'state' => $state];
+    if ($claimed) $room['claimed'] = true;
+    foreach ($clean as $c) $room['users'][] = ['name' => $c['name'], 'hash' => password_hash($c['passkey'], PASSWORD_DEFAULT), 'createdAt' => time()];
+    return $room;
+}
+function findClaimedRoom(): ?array {
+    global $ROOMS_DIR;
+    foreach (glob($ROOMS_DIR . '/*.json') ?: [] as $f) {
+        $room = json_decode((string)@file_get_contents($f), true);
+        if (is_array($room) && !empty($room['claimed'])) return [$f, $room];
+    }
+    return null;
+}
+function accountCreate(array $body): void {
+    global $ROOMS_DIR;
+    $clean = cleanTwoUsers($body['users'] ?? null);
     if (!is_dir($ROOMS_DIR)) @mkdir($ROOMS_DIR, 0775, true);
     foreach ($clean as $c) if (findUserRoom($c['name'])) out(['error' => 'username ' . $c['name'] . ' is already taken'], 409);
     $clientId = cleanText($body['clientId'] ?? '', 64) ?: bin2hex(random_bytes(8));
-    $room = ['id' => bin2hex(random_bytes(8)), 'createdAt' => time(), 'authSecret' => bin2hex(random_bytes(32)), 'users' => [], 'state' => defaultState()];
-    foreach ($clean as $c) $room['users'][] = ['name' => $c['name'], 'hash' => password_hash($c['passkey'], PASSWORD_DEFAULT), 'createdAt' => time()];
+    $room = makeRoom($clean, defaultState());
     touchUser($room['state'], $clientId, $room['users'][0]['name']);
     $token = makeToken($room, $room['users'][0]['name']);
     $snap = presentState($room['state']);
     if (file_put_contents(roomPath($room['id']), json_encode($room), LOCK_EX) === false) out(['error' => 'could not save the room on the host'], 500);
+    out(['roomId' => $room['id'], 'name' => $room['users'][0]['name'], 'token' => $token, 'clientId' => $clientId, 'state' => $snap]);
+}
+// Move the classic single room (shared ROOM_CODE + data/state.json) into a
+// two-passkey account room. The old state.json is copied, never overwritten.
+function accountClaim(array $body): void {
+    global $ROOMS_DIR, $STATE_FILE;
+    $code = (string)($body['code'] ?? '');
+    if (!defined('ROOM_CODE') || strpos((string)ROOM_CODE, 'CHANGE_ME') === 0 || !hash_equals((string)ROOM_CODE, $code)) {
+        out(['error' => 'wrong room code'], 403);
+    }
+    $clean = cleanTwoUsers($body['users'] ?? null);
+    $clientId = cleanText($body['clientId'] ?? '', 64) ?: bin2hex(random_bytes(8));
+    if (!is_dir($ROOMS_DIR)) @mkdir($ROOMS_DIR, 0775, true);
+    $lock = fopen($ROOMS_DIR . '/.claim.lock', 'c');
+    if ($lock === false) out(['error' => 'could not save the room on the host'], 500);
+    flock($lock, LOCK_EX);
+    if (findClaimedRoom()) {
+        flock($lock, LOCK_UN); fclose($lock);
+        out(['error' => 'this room has already been claimed — log in with your username and passkey'], 409);
+    }
+    foreach ($clean as $c) if (findUserRoom($c['name'])) {
+        flock($lock, LOCK_UN); fclose($lock);
+        out(['error' => 'username ' . $c['name'] . ' is already taken'], 409);
+    }
+    if (is_file($STATE_FILE)) {
+        [$state, $h] = loadStateLocked($STATE_FILE);
+        flock($h, LOCK_UN); fclose($h);   // read-only copy of the existing room's queue/notes/history
+    } else {
+        $state = defaultState();
+    }
+    $room = makeRoom($clean, $state, true);
+    touchUser($room['state'], $clientId, $room['users'][0]['name']);
+    $token = makeToken($room, $room['users'][0]['name']);
+    $snap = presentState($room['state']);
+    if (file_put_contents(roomPath($room['id']), json_encode($room), LOCK_EX) === false) {
+        flock($lock, LOCK_UN); fclose($lock);
+        out(['error' => 'could not save the room on the host'], 500);
+    }
+    flock($lock, LOCK_UN); fclose($lock);
     out(['roomId' => $room['id'], 'name' => $room['users'][0]['name'], 'token' => $token, 'clientId' => $clientId, 'state' => $snap]);
 }
 function accountLogin(array $body): void {
@@ -179,8 +235,9 @@ function accountLogin(array $body): void {
         saveRoom($h, $room);
         out(['roomId' => $room['id'], 'name' => $canonical, 'token' => $token, 'clientId' => $clientId, 'state' => $snap]);
     }
-    // the classic single room still works: name + the shared room code
+    // the classic single room still works: name + the shared room code (until claimed)
     if (defined('ROOM_CODE') && hash_equals((string)ROOM_CODE, $pass)) {
+        if (findClaimedRoom()) out(['error' => 'this room now uses usernames and passkeys — log in again'], 403);
         [$state, $h] = loadStateLocked($STATE_FILE);
         touchUser($state, $clientId, $name);
         $snap = presentState($state);
@@ -239,6 +296,7 @@ $clientId = cleanText($body['clientId'] ?? '', 64);
 
 // ── accounts: creating a room or logging in needs no existing room ──
 if ($method === 'POST' && $action === 'create_room') accountCreate($body);
+if ($method === 'POST' && $action === 'claim_room') accountClaim($body);
 if ($method === 'POST' && $action === 'login') accountLogin($body);
 
 // ── resolve the room: an account token first, then the classic shared room code ──
@@ -249,8 +307,9 @@ if ($token !== '') {
     $v = verifyToken($token);
     if (!$v) out(['error' => 'session expired — log in again'], 403);
     [$roomId, $authName] = $v;
-} elseif (!hash_equals((string)ROOM_CODE, $code)) {
-    out(['error' => 'wrong room code'], 403);
+} else {
+    if (!hash_equals((string)ROOM_CODE, $code)) out(['error' => 'wrong room code'], 403);
+    if (findClaimedRoom()) out(['error' => 'this room now uses usernames and passkeys — log in again'], 403);
 }
 
 if ($roomId !== null) {
