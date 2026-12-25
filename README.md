@@ -48,11 +48,17 @@ If only one of you is online, that one listens — the other joins later *at the
   delete their own** (enforced server-side, not just in the UI). On phones/tablets Notes and Lyrics
   slide in directly under the player with no dim layer.
 - **History** — every shared play lands in History for both.
-- **Presence** — the green pill in the top bar shows who's online. The room only accepts the two
-  of you: **ravenSapling** and **caseyTree** (enforced by the server; change the list in
-  `api/sync.php`'s `$ALLOWED_NAMES` default or define `ALLOWED_NAMES` in `config.php`).
-  No screen mirroring: each of you browses at your own pace and your scroll position is never
-  moved by the other person.
+- **Presence** — the green pill in the top bar shows who's online. No screen mirroring: each of
+  you browses at your own pace and your scroll position is never moved by the other person.
+
+## Room accounts (any couple)
+
+Anyone can use the site: open it, choose **Create a room**, and enter two usernames with their own
+passkeys (no email). Each of you then logs in with your own username + passkey; the login is
+remembered on that device for a month. Rooms are stored per couple as `data/rooms/<id>.json`, with
+passkeys kept only as PHP password hashes and each device holding a signed session token. The
+original single room still works exactly as before with its shared room code (`ROOM_CODE` in
+`config.php`): entering your name and that code on the gate joins it.
 - **Menu** — Home, Search, Album, History, Queue and the accent color live in the **☰** menu.
   Secondary actions use icon-only controls; each track row has a single **⋯** action menu.
 - **Look** — the clean CLI theme by default: JetBrains Mono, white on black, thin borders,

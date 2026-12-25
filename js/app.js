@@ -18,8 +18,6 @@ const slug = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u030
 const noteKey = t => t ? `${slug(cleanArtist(t.artist)) || 'unknown'}::${slug(cleanTitle(t.title)) || 'unknown'}` : '';
 const PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#17171a"/><circle cx="200" cy="200" r="58" fill="none" stroke="#3f3f46" stroke-width="3"/><text x="200" y="246" font-family="system-ui,sans-serif" font-size="132" fill="#52525b" text-anchor="middle">&#9834;</text></svg>');
 const THEMES = ['cli', 'white', 'amber', 'cyan', 'violet', 'pink'];
-const ROOM_NAMES = ['ravenSapling', 'caseyTree'];   // the only two people in this room
-const canonicalName = raw => ROOM_NAMES.find(n => n.toLowerCase() === String(raw || '').trim().toLowerCase()) || null;
 const isMobile = () => matchMedia('(max-width:1024px), (hover:none) and (pointer:coarse)').matches;
 
 /* ── identity + room state ─────────────────────────────────────── */
@@ -477,16 +475,18 @@ async function resolveVideoId(track) {
 }
 
 /* ── room sync client ──────────────────────────────────────────── */
+const identityBody = () => (ME && ME.token) ? { token: ME.token } : { code: (ME && ME.code) || '' };
+const newClientId = () => crypto.randomUUID ? crypto.randomUUID() : 'c' + Date.now() + Math.random().toString(36).slice(2);
 async function apiPost(action, payload = {}) {
   if (!ME) return null;
   try {
     const r = await fetch('api/sync.php', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: ME.code, clientId: ME.clientId, name: ME.name, action, ...payload }),
+      body: JSON.stringify({ ...identityBody(), clientId: ME.clientId, name: ME.name, action, ...payload }),
     });
     const j = await r.json().catch(() => ({}));
     if (r.status === 403 && action !== 'join') {
-      if ((j && j.error) === 'wrong room code') { showGate('wrong room code — rejoin below'); return j; }
+      if (j && /room code|session/.test(j.error || '')) { showGate(j.error + ' — log in again'); return j; }
       toast((j && j.error) || 'not allowed');   // e.g. editing someone else's note
       return j;
     }
@@ -502,8 +502,9 @@ async function apiPost(action, payload = {}) {
 async function apiGet() {
   if (!ME || !S.joined) return;
   try {
-    const r = await fetch('api/sync.php?code=' + encodeURIComponent(ME.code));
-    if (r.status === 403) { showGate('wrong room code — rejoin below'); return; }
+    const q = ME.token ? 'token=' + encodeURIComponent(ME.token) : 'code=' + encodeURIComponent(ME.code || '');
+    const r = await fetch('api/sync.php?' + q);
+    if (r.status === 403) { showGate('session expired or wrong room code — log in again'); return; }
     const j = await r.json().catch(() => null);
     if (j) processSignals(j);
     if (j && typeof j.seq === 'number') applyState(j);
@@ -1729,17 +1730,10 @@ function showGate(msg) {
   try { if (ytPlayer && ytReady) ytPlayer.pauseVideo(); } catch {}
   const g = $('#gate'); g.hidden = false;
   if (msg) { const e = $('#gateError'); e.hidden = false; e.textContent = msg; }
-  if (ME) { $('#gateName').value = ME.name || ''; $('#gateCode').value = ME.code || ''; }
+  if (ME) { $('#gateName').value = ME.name || ''; }
   setTimeout(() => $('#gateName').focus(), 60);
 }
-async function joinRoom(name, code, clientId) {
-  ME = { clientId: clientId || (ME && ME.clientId) || (crypto.randomUUID ? crypto.randomUUID() : 'c' + Date.now() + Math.random().toString(36).slice(2)), name, code };
-  const r = await apiPost('join', {});
-  if (!r || typeof r.seq !== 'number') {
-    const err = (r && r.error) || 'could not reach the room server (api/sync.php) — check the deployment & connection';
-    const e = $('#gateError'); e.hidden = false; e.textContent = err;
-    return false;
-  }
+function enterRoom(r) {
   save('murphy_identity', ME);
   S.joined = true;
   $('#gate').hidden = true;
@@ -1749,7 +1743,55 @@ async function joinRoom(name, code, clientId) {
   tlog(`joined room as <span class="tl-acc">${esc(ME.name)}</span> · seq ${r.seq} · ${partnerUser() ? 'partner online' : 'partner offline — they will join at the current spot'}`);
   startSyncLoops();
   updatePlayerUI();
+}
+async function joinRoom(name, code, clientId) {
+  ME = { clientId: clientId || (ME && ME.clientId) || newClientId(), name, code };
+  const r = await apiPost('join', {});
+  if (!r || typeof r.seq !== 'number') {
+    const err = (r && r.error) || 'could not reach the room server (api/sync.php) — check the deployment & connection';
+    const e = $('#gateError'); e.hidden = false; e.textContent = err;
+    return false;
+  }
+  enterRoom(r);
   return true;
+}
+async function apiRaw(payload) {
+  try {
+    const r = await fetch('api/sync.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    return await r.json().catch(() => ({}));
+  } catch { return null; }
+}
+function gateErr(msg) { const e = $('#gateError'); if (e) { e.hidden = false; e.textContent = msg; } }
+async function loginRoom(name, passkey) {
+  const clientId = (ME && ME.clientId) || newClientId();
+  const r = await apiRaw({ action: 'login', name, passkey, clientId });
+  if (!r) { gateErr('could not reach the room server'); return false; }
+  if (r.error) { gateErr(r.error); return false; }
+  if (r.token) ME = { clientId, name: r.name, token: r.token };
+  else if (r.legacy) ME = { clientId, name: r.name, code: r.code };   // classic shared room code
+  else { gateErr('unexpected reply from the server'); return false; }
+  if (r.state) enterRoom(r.state);
+  return true;
+}
+async function createRoom(users) {
+  const clientId = newClientId();
+  const r = await apiRaw({ action: 'create_room', users, clientId });
+  if (!r) { gateErr('could not reach the room server'); return false; }
+  if (r.error) { gateErr(r.error); return false; }
+  if (!r.token) { gateErr('unexpected reply from the server'); return false; }
+  ME = { clientId, name: r.name, token: r.token };
+  enterRoom(r.state);
+  return true;
+}
+async function resumeSession() {
+  if (!ME) return false;
+  if (ME.token) {
+    const r = await apiPost('join', {});
+    if (r && typeof r.seq === 'number') { enterRoom(r); return true; }
+    return false;
+  }
+  if (ME.code) return joinRoom(ME.name, ME.code, ME.clientId);
+  return false;
 }
 let syncTimersStarted = false;
 function startSyncLoops() {
@@ -1782,17 +1824,37 @@ function bindUI() {
   $('#pcFullBtn')?.addEventListener('click', togglePlayerFull);
   $('#pcMiniExpand')?.addEventListener('click', () => setPlayerFull(true));
   // gate
+  let gateMode = 'login';
+  const syncGateFields = () => {
+    $$('#gateLoginFields input').forEach(i => { i.disabled = gateMode !== 'login'; });
+    $$('#gateCreateFields input').forEach(i => { i.disabled = gateMode !== 'create'; });
+  };
+  syncGateFields();
+  $$('#gateModes [data-gate]').forEach(b => b.addEventListener('click', () => {
+    gateMode = b.dataset.gate;
+    $$('#gateModes [data-gate]').forEach(x => x.classList.toggle('active', x === b));
+    $('#gateLoginFields').hidden = gateMode !== 'login';
+    $('#gateCreateFields').hidden = gateMode !== 'create';
+    const lbl = $('#gateSubmitLabel'); if (lbl) lbl.textContent = gateMode === 'create' ? 'Create room' : 'Enter room';
+    $('#gateError').hidden = true;
+    syncGateFields();
+    setTimeout(() => $(gateMode === 'create' ? '#createName1' : '#gateName')?.focus(), 30);
+  }));
   $('#gateForm').addEventListener('submit', async e => {
     e.preventDefault();
-    const name = canonicalName($('#gateName').value), code = $('#gateCode').value.trim();
-    if (!name) {
-      const err = $('#gateError');
-      err.hidden = false; err.textContent = `this room is only for ${ROOM_NAMES.join(' and ')}`;
-      return;
-    }
-    if (!code) return;
     $('#gateError').hidden = true;
-    await joinRoom(name, code);
+    if (gateMode === 'create') {
+      const users = [
+        { name: $('#createName1').value.trim(), passkey: $('#createKey1').value },
+        { name: $('#createName2').value.trim(), passkey: $('#createKey2').value },
+      ];
+      if (!users[0].name || !users[0].passkey || !users[1].name || !users[1].passkey) { gateErr('fill both usernames and both passkeys'); return; }
+      await createRoom(users);
+    } else {
+      const name = $('#gateName').value.trim(), passkey = $('#gateCode').value;
+      if (!name || !passkey) return;
+      await loginRoom(name, passkey);
+    }
   });
   $('#identityBtn').addEventListener('click', () => { localStorage.removeItem('murphy_identity'); location.reload(); });
   // sidebar nav
@@ -1993,15 +2055,11 @@ function bootLog() {
   bootLog();
   loadHome().catch(() => { const el = $('#trendingList'); if (el) el.innerHTML = '<p class="dim pad">Couldn’t load charts — check your connection.</p>'; });
   renderPresence(); renderSidebarAlbum(); renderQueue(false);
-  if (ME && !canonicalName(ME.name)) { localStorage.removeItem('murphy_identity'); ME = null; }   // an old name can no longer join
-  const savedName = ME && canonicalName(ME.name);
-  if (ME && ME.clientId && ME.code && savedName) {
+  if (ME && ME.clientId && (ME.token || ME.code)) {
     // one-time login: reuse the saved identity, retrying once on a flaky connection
-    let ok = await joinRoom(savedName, ME.code, ME.clientId);
-    if (!ok && navigator.onLine) { await new Promise(r => setTimeout(r, 1500)); ok = await joinRoom(savedName, ME.code, ME.clientId); }
-    if (!ok) showGate('could not join with saved details — retry below');
-  } else if (ME && !savedName && ME.code) {
-    showGate('pick your name: ravenSapling or caseyTree');
+    let ok = await resumeSession();
+    if (!ok && navigator.onLine) { await new Promise(r => setTimeout(r, 1500)); ok = await resumeSession(); }
+    if (!ok) showGate('could not rejoin with saved details — log in again');
   } else {
     showGate();
   }

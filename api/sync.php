@@ -8,6 +8,7 @@ declare(strict_types=1);
 require __DIR__ . '/../config.php';
 
 $STATE_FILE = __DIR__ . '/../data/state.json';
+$ROOMS_DIR = __DIR__ . '/../data/rooms';   // one JSON per couple's room (accounts)
 $TRACK_FIELDS = ['id','title','artist','album','cover','durationSec','videoId','pageUrl','link','source','artistId','albumId','extId'];
 
 function out($data, int $status = 200): void {
@@ -79,6 +80,115 @@ function saveState($h, array $state): void {
     fclose($h);
 }
 function nowMs(): int { return (int)round(microtime(true) * 1000); }
+
+// ── room accounts: a couple's room with two usernames and their own passkeys ──
+function roomPath(string $id): string {
+    global $ROOMS_DIR;
+    if (!is_dir($ROOMS_DIR)) @mkdir($ROOMS_DIR, 0775, true);
+    return $ROOMS_DIR . '/' . preg_replace('/[^a-f0-9]/', '', strtolower($id)) . '.json';
+}
+function loadRoomLocked(string $file): array {
+    $h = fopen($file, 'c+');
+    if ($h === false) out(['error' => 'room file is not writable — check data/ permissions on the host'], 500);
+    flock($h, LOCK_EX);
+    rewind($h);
+    $raw = stream_get_contents($h);
+    $room = $raw ? json_decode($raw, true) : null;
+    if (!is_array($room) || empty($room['users'])) { flock($h, LOCK_UN); fclose($h); out(['error' => 'room not found'], 404); }
+    $room += ['id' => '', 'authSecret' => '', 'users' => [], 'state' => defaultState()];
+    $room['state'] = ($room['state'] ?? []) + defaultState();
+    unset($room['state']['view'], $room['state']['viewBy'], $room['state']['selection'], $room['state']['selectionBy']);
+    return [$room, $h];
+}
+function saveRoom($h, array $room): void {
+    $room['state']['updatedAt'] = nowMs();
+    rewind($h); ftruncate($h, 0);
+    fwrite($h, json_encode($room));
+    fflush($h);
+    flock($h, LOCK_UN);
+    fclose($h);
+}
+function makeToken(array $room, string $name): string {
+    $exp = time() + 60 * 60 * 24 * 30;   // one login, remembered for a month
+    $msg = $room['id'] . '|' . $name . '|' . $exp;
+    return $msg . '|' . hash_hmac('sha256', $msg, $room['authSecret']);
+}
+function verifyToken(string $token): ?array {
+    $parts = explode('|', $token);
+    if (count($parts) !== 4) return null;
+    [$roomId, $name, $exp, $sig] = $parts;
+    if ((int)$exp < time()) return null;
+    $file = roomPath($roomId);
+    if (!is_file($file)) return null;
+    $room = json_decode((string)@file_get_contents($file), true);
+    if (!is_array($room) || empty($room['authSecret'])) return null;
+    $msg = $roomId . '|' . $name . '|' . $exp;
+    if (!hash_equals(hash_hmac('sha256', $msg, $room['authSecret']), $sig)) return null;
+    foreach (($room['users'] ?? []) as $u) if (strcasecmp((string)$u['name'], $name) === 0) return [$roomId, (string)$u['name']];
+    return null;
+}
+function findUserRoom(string $name): ?array {
+    global $ROOMS_DIR;
+    foreach (glob($ROOMS_DIR . '/*.json') ?: [] as $f) {
+        $room = json_decode((string)@file_get_contents($f), true);
+        if (!is_array($room)) continue;
+        foreach (($room['users'] ?? []) as $u) if (strcasecmp((string)($u['name'] ?? ''), $name) === 0) return [$f, $room, $u];
+    }
+    return null;
+}
+function accountCreate(array $body): void {
+    global $ROOMS_DIR;
+    $users = $body['users'] ?? null;
+    if (!is_array($users) || count($users) !== 2) out(['error' => 'two usernames and their passkeys are required'], 400);
+    $clean = [];
+    foreach (array_values($users) as $u) {
+        $n = trim((string)($u['name'] ?? ''));
+        $p = (string)($u['passkey'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9._-]{2,20}$/', $n)) out(['error' => 'usernames: 2-20 letters, numbers, dot, dash or underscore'], 400);
+        if (strlen($p) < 8 || strlen($p) > 100) out(['error' => 'each passkey needs at least 8 characters'], 400);
+        $clean[] = ['name' => $n, 'passkey' => $p];
+    }
+    if (strcasecmp($clean[0]['name'], $clean[1]['name']) === 0) out(['error' => 'the two usernames must be different'], 400);
+    if (!is_dir($ROOMS_DIR)) @mkdir($ROOMS_DIR, 0775, true);
+    foreach ($clean as $c) if (findUserRoom($c['name'])) out(['error' => 'username ' . $c['name'] . ' is already taken'], 409);
+    $clientId = cleanText($body['clientId'] ?? '', 64) ?: bin2hex(random_bytes(8));
+    $room = ['id' => bin2hex(random_bytes(8)), 'createdAt' => time(), 'authSecret' => bin2hex(random_bytes(32)), 'users' => [], 'state' => defaultState()];
+    foreach ($clean as $c) $room['users'][] = ['name' => $c['name'], 'hash' => password_hash($c['passkey'], PASSWORD_DEFAULT), 'createdAt' => time()];
+    touchUser($room['state'], $clientId, $room['users'][0]['name']);
+    $token = makeToken($room, $room['users'][0]['name']);
+    $snap = presentState($room['state']);
+    if (file_put_contents(roomPath($room['id']), json_encode($room), LOCK_EX) === false) out(['error' => 'could not save the room on the host'], 500);
+    out(['roomId' => $room['id'], 'name' => $room['users'][0]['name'], 'token' => $token, 'clientId' => $clientId, 'state' => $snap]);
+}
+function accountLogin(array $body): void {
+    global $STATE_FILE;
+    $name = trim((string)($body['name'] ?? ''));
+    $pass = (string)($body['passkey'] ?? '');
+    $clientId = cleanText($body['clientId'] ?? '', 64) ?: bin2hex(random_bytes(8));
+    $hit = $name !== '' ? findUserRoom($name) : null;
+    if ($hit) {
+        [$file, , $found] = $hit;
+        if (!password_verify($pass, $found['hash'])) out(['error' => 'wrong username or passkey'], 401);
+        [$room, $h] = loadRoomLocked($file);
+        $canonical = '';
+        foreach ($room['users'] as $u) if (strcasecmp($u['name'], $name) === 0) { $canonical = $u['name']; $hash = $u['hash']; break; }
+        if ($canonical === '' || !password_verify($pass, $hash)) { flock($h, LOCK_UN); fclose($h); out(['error' => 'wrong username or passkey'], 401); }
+        touchUser($room['state'], $clientId, $canonical);
+        $token = makeToken($room, $canonical);
+        $snap = presentState($room['state']);
+        saveRoom($h, $room);
+        out(['roomId' => $room['id'], 'name' => $canonical, 'token' => $token, 'clientId' => $clientId, 'state' => $snap]);
+    }
+    // the classic single room still works: name + the shared room code
+    if (defined('ROOM_CODE') && hash_equals((string)ROOM_CODE, $pass)) {
+        [$state, $h] = loadStateLocked($STATE_FILE);
+        touchUser($state, $clientId, $name);
+        $snap = presentState($state);
+        saveState($h, $state);
+        out(['legacy' => true, 'name' => $name, 'code' => $pass, 'clientId' => $clientId, 'state' => $snap]);
+    }
+    out(['error' => 'wrong username or passkey'], 401);
+}
 function pruneSignals(array &$state): void {
     if (!isset($state['signals']) || !is_array($state['signals'])) { $state['signals'] = []; return; }
     $cut = time() - 120;   // a call-setup message is useless after two minutes
@@ -115,38 +225,43 @@ function presentState(array $state): array {
     return $state;
 }
 
-// ── auth: shared room code on every request ──
+// ── request parsing ──
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $body = [];
 if ($method === 'POST') {
     $raw = file_get_contents('php://input');
     $body = $raw ? (json_decode($raw, true) ?? []) : [];
-    $code = (string)($body['code'] ?? '');
-} elseif ($method === 'GET') {
-    $code = (string)($_GET['code'] ?? '');
-} else {
+} elseif ($method !== 'GET') {
     out(['error' => 'method not allowed'], 405);
 }
-if (!hash_equals((string)ROOM_CODE, $code)) {
+$action = cleanText($body['action'] ?? '', 32);
+$clientId = cleanText($body['clientId'] ?? '', 64);
+
+// ── accounts: creating a room or logging in needs no existing room ──
+if ($method === 'POST' && $action === 'create_room') accountCreate($body);
+if ($method === 'POST' && $action === 'login') accountLogin($body);
+
+// ── resolve the room: an account token first, then the classic shared room code ──
+$token = (string)($body['token'] ?? $_GET['token'] ?? '');
+$code = $method === 'POST' ? (string)($body['code'] ?? '') : (string)($_GET['code'] ?? '');
+$roomId = null; $authName = null;
+if ($token !== '') {
+    $v = verifyToken($token);
+    if (!$v) out(['error' => 'session expired — log in again'], 403);
+    [$roomId, $authName] = $v;
+} elseif (!hash_equals((string)ROOM_CODE, $code)) {
     out(['error' => 'wrong room code'], 403);
 }
-if (defined('ROOM_CODE') && strpos(ROOM_CODE, 'CHANGE_ME') === 0 && $method === 'POST') {
-    // still appended below as a warning flag in responses; auth already passed only if code matched placeholder
-}
 
-[$state, $h] = loadStateLocked($STATE_FILE);
-$clientId = cleanText($body['clientId'] ?? '', 64);
-$name = cleanText($body['name'] ?? '', 30);
-$action = cleanText($body['action'] ?? '', 32);
-// only the two of you can be in this room (case-insensitive, stored in its exact spelling)
-$ALLOWED_NAMES = defined('ALLOWED_NAMES') ? ALLOWED_NAMES : ['ravenSapling', 'caseyTree'];
-$canonicalName = null;
-foreach ($ALLOWED_NAMES as $allowed) { if (strcasecmp((string)$allowed, $name) === 0) { $canonicalName = (string)$allowed; break; } }
-if ($method === 'POST' && $canonicalName === null) {
-    flock($h, LOCK_UN); fclose($h);
-    out(['error' => 'only ' . implode(' and ', $ALLOWED_NAMES) . ' can join this room'], 403);
+if ($roomId !== null) {
+    [$room, $h] = loadRoomLocked(roomPath($roomId));
+    $state = &$room['state'];
+    $persist = function () use (&$room, $h) { saveRoom($h, $room); };
+} else {
+    [$state, $h] = loadStateLocked($STATE_FILE);
+    $persist = function () use (&$state, $h) { saveState($h, $state); };
 }
-if ($canonicalName !== null) $name = $canonicalName;
+$name = $authName ?? cleanText($body['name'] ?? '', 30);
 $seqChanged = false;
 $respExtra = [];
 
@@ -205,10 +320,10 @@ switch ($action) {
     case 'prev':
     case 'jump': {
         $track = cleanTrack($body['track'] ?? null);
-        if (!$track) { saveState($h, $state); out(presentState($state) + ['error' => 'bad track']); }
+        if (!$track) { $persist(); out(presentState($state) + ['error' => 'bad track']); }
         // stale-action guard: auto-advance based on an old track must not skip the new one
         if (!empty($body['expectedKey']) && trackKey($state['track']) !== (string)$body['expectedKey']) {
-            saveState($h, $state);
+            $persist();
             out(presentState($state) + ['stale' => true]);
         }
         if (isset($body['queue']) && is_array($body['queue'])) {
@@ -326,8 +441,8 @@ switch ($action) {
         foreach (($state['notes'][$key] ?? []) as $n) {
             if ($n['id'] === $noteId) { $found = true; $mine = (($n['authorId'] ?? '') === $clientId); break; }
         }
-        if (!$found) { saveState($h, $state); out(presentState($state) + ['error' => 'note not found']); }
-        if (!$mine) { saveState($h, $state); out(presentState($state) + ['error' => 'only the author can ' . ($action === 'note_edit' ? 'edit' : 'delete') . ' this note'], 403); }
+        if (!$found) { $persist(); out(presentState($state) + ['error' => 'note not found']); }
+        if (!$mine) { $persist(); out(presentState($state) + ['error' => 'only the author can ' . ($action === 'note_edit' ? 'edit' : 'delete') . ' this note'], 403); }
         if ($action === 'note_edit') {
             foreach ($state['notes'][$key] as &$n) {
                 if ($n['id'] === $noteId) { $n['text'] = mb_substr(trim((string)($body['text'] ?? '')), 0, 500); $n['updatedAt'] = time(); }
@@ -342,7 +457,7 @@ switch ($action) {
     }
 
     default:
-        saveState($h, $state);
+        $persist();
         out(presentState($state) + ['error' => 'unknown action: ' . $action], 400);
 }
 
@@ -354,5 +469,5 @@ if ($seqChanged) {
 }
 pruneSignals($state);
 $snap = presentState($state);
-saveState($h, $state);
+$persist();
 out($snap + $respExtra);

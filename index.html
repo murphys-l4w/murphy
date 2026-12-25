@@ -7,7 +7,7 @@
 <meta name="description" content="Murphy is a private shared-room music player for two people: one queue, one YouTube player on screen, a shared album and notes. No solo mode.">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2309090b'/%3E%3Cpath d='M25 20l20 12-20 12z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=5.1">
+<link rel="stylesheet" href="css/style.css?v=5.2">
 </head>
 <body>
 <div id="ambient"></div>
@@ -47,11 +47,23 @@
     <div class="gate-brand"><span class="brand-mark"><svg class="ic"><use href="#i-music"/></svg></span><span>murphy</span></div>
     <h1>Join your room</h1>
     <p class="gate-sub">One shared queue, for the two of you.</p>
-    <label>Your name<input id="gateName" autocomplete="username" maxlength="30" placeholder="ravenSapling or caseyTree" required></label>
-    <label>Room code<input id="gateCode" type="password" autocomplete="current-password" placeholder="The passphrase you both set" required></label>
+    <div class="gate-modes" id="gateModes">
+      <button type="button" class="gate-mode active" data-gate="login">Log in</button>
+      <button type="button" class="gate-mode" data-gate="create">Create a room</button>
+    </div>
+    <div id="gateLoginFields">
+      <label>Your name<input id="gateName" autocomplete="username" maxlength="30" placeholder="your username" required></label>
+      <label>Your passkey<input id="gateCode" type="password" autocomplete="current-password" placeholder="your passkey" required></label>
+    </div>
+    <div id="gateCreateFields" hidden>
+      <label>First name<input id="createName1" autocomplete="off" maxlength="20" placeholder="e.g. ravenSapling" required></label>
+      <label>First passkey<input id="createKey1" type="password" autocomplete="new-password" placeholder="8+ characters" required></label>
+      <label>Partner name<input id="createName2" autocomplete="off" maxlength="20" placeholder="e.g. caseyTree" required></label>
+      <label>Partner passkey<input id="createKey2" type="password" autocomplete="new-password" placeholder="8+ characters" required></label>
+    </div>
     <p id="gateError" class="gate-error" hidden></p>
-    <button type="submit" class="btn btn-acc gate-btn"><svg class="ic"><use href="#i-play"/></svg> Enter room</button>
-    <p class="tiny">Your name signs your notes. Only you can edit them.</p>
+    <button type="submit" class="btn btn-acc gate-btn"><svg class="ic"><use href="#i-play"/></svg><span id="gateSubmitLabel">Enter room</span></button>
+    <p class="tiny">No email needed. Two usernames and their own passkeys are all it takes.</p>
   </form>
 </div>
 
@@ -276,6 +288,6 @@
 </div>
 
 <div id="toast" role="status"></div>
-<script src="js/app.js?v=5.0"></script>
+<script src="js/app.js?v=5.2"></script>
 </body>
 </html>
