@@ -10,14 +10,55 @@ require __DIR__ . '/../config.php';
 
 $STATE_FILE = __DIR__ . '/../data/state.json';
 $ROOMS_DIR = __DIR__ . '/../data/rooms';   // one JSON per couple's room (accounts)
+$RL_DIR = __DIR__ . '/../data/ratelimit';  // simple per-IP auth throttle files
 $TRACK_FIELDS = ['id','title','artist','album','cover','durationSec','videoId','pageUrl','link','source','artistId','albumId','extId'];
 
 function out($data, int $status = 200): void {
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: no-referrer');
+    header('Cache-Control: no-store, max-age=0');
     echo json_encode($data);
     exit;
+}
+// ── simple file-based per-IP throttle for auth-sensitive actions ──
+function clientIp(): string {
+    return (string)($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+}
+function rateFile(string $bucket): string {
+    global $RL_DIR;
+    if (!is_dir($RL_DIR)) @mkdir($RL_DIR, 0775, true);
+    return $RL_DIR . '/' . hash('sha256', clientIp() . '|' . $bucket) . '.json';
+}
+function rateBlocked(string $bucket, int $max, int $window): bool {
+    $raw = @file_get_contents(rateFile($bucket));
+    $d = $raw ? json_decode($raw, true) : null;
+    if (!is_array($d)) return false;
+    if ((int)($d['first'] ?? 0) <= time() - $window) return false;
+    return (int)($d['count'] ?? 0) >= $max;
+}
+function rateGuard(string $bucket, int $max, int $window): void {
+    if (rateBlocked($bucket, $max, $window)) out(['error' => 'too many attempts — wait a few minutes and try again'], 429);
+}
+function rateFail(string $bucket, int $window): void {
+    $h = @fopen(rateFile($bucket), 'c+');
+    if ($h === false) return;
+    if (flock($h, LOCK_EX)) {
+        $raw = stream_get_contents($h);
+        $d = $raw ? json_decode($raw, true) : null;
+        if (!is_array($d)) $d = ['count' => 0, 'first' => 0];
+        if ((int)($d['first'] ?? 0) <= time() - $window) $d = ['count' => 0, 'first' => time()];
+        if (empty($d['first'])) $d['first'] = time();
+        $d['count'] = (int)($d['count'] ?? 0) + 1;
+        rewind($h); ftruncate($h, 0); fwrite($h, json_encode($d)); fflush($h);
+        flock($h, LOCK_UN);
+    }
+    fclose($h);
+}
+function rateClear(string $bucket): void {
+    $f = rateFile($bucket);
+    if (is_file($f)) @unlink($f);
 }
 function cleanTrack($t): ?array {
     global $TRACK_FIELDS;
@@ -111,21 +152,34 @@ function saveRoom($h, array $room): void {
 }
 function makeToken(array $room, string $name): string {
     $exp = time() + 60 * 60 * 24 * 30;   // one login, remembered for a month
-    $msg = $room['id'] . '|' . $name . '|' . $exp;
+    $ver = 0;
+    foreach (($room['users'] ?? []) as $u) if (strcasecmp((string)($u['name'] ?? ''), $name) === 0) { $ver = (int)($u['tokenVersion'] ?? 0); break; }
+    $msg = $room['id'] . '|' . $name . '|' . $exp . '|' . $ver;
     return $msg . '|' . hash_hmac('sha256', $msg, $room['authSecret']);
 }
 function verifyToken(string $token): ?array {
     $parts = explode('|', $token);
-    if (count($parts) !== 4) return null;
-    [$roomId, $name, $exp, $sig] = $parts;
+    if (count($parts) === 4) {              // tokens issued before v5.5 count as version 0
+        [$roomId, $name, $exp, $sig] = $parts;
+        $ver = 0;
+        $signed = $roomId . '|' . $name . '|' . $exp;
+    } elseif (count($parts) === 5) {
+        [$roomId, $name, $exp, $ver, $sig] = $parts;
+        $ver = (int)$ver;
+        $signed = $roomId . '|' . $name . '|' . $exp . '|' . $ver;
+    } else return null;
     if ((int)$exp < time()) return null;
     $file = roomPath($roomId);
     if (!is_file($file)) return null;
     $room = json_decode((string)@file_get_contents($file), true);
     if (!is_array($room) || empty($room['authSecret'])) return null;
-    $msg = $roomId . '|' . $name . '|' . $exp;
-    if (!hash_equals(hash_hmac('sha256', $msg, $room['authSecret']), $sig)) return null;
-    foreach (($room['users'] ?? []) as $u) if (strcasecmp((string)$u['name'], $name) === 0) return [$roomId, (string)$u['name']];
+    if (!hash_equals(hash_hmac('sha256', $signed, $room['authSecret']), $sig)) return null;
+    foreach (($room['users'] ?? []) as $u) {
+        if (strcasecmp((string)($u['name'] ?? ''), $name) === 0) {
+            if ((int)($u['tokenVersion'] ?? 0) !== $ver) return null;
+            return [$roomId, (string)$u['name']];
+        }
+    }
     return null;
 }
 function findUserRoom(string $name): ?array {
@@ -170,7 +224,7 @@ function roomUserIndex(array $room, string $name): ?int {
 function makeRoom(array $clean, array $state, bool $claimed = false): array {
     $room = ['id' => bin2hex(random_bytes(8)), 'createdAt' => time(), 'authSecret' => bin2hex(random_bytes(32)), 'users' => [], 'state' => $state];
     if ($claimed) $room['claimed'] = true;
-    foreach ($clean as $c) $room['users'][] = ['name' => $c['name'], 'hash' => password_hash($c['passkey'], PASSWORD_DEFAULT), 'createdAt' => time()];
+    foreach ($clean as $c) $room['users'][] = ['name' => $c['name'], 'hash' => password_hash($c['passkey'], PASSWORD_DEFAULT), 'tokenVersion' => 0, 'createdAt' => time()];
     return $room;
 }
 function findClaimedRoom(): ?array {
@@ -183,6 +237,8 @@ function findClaimedRoom(): ?array {
 }
 function accountCreate(array $body): void {
     global $ROOMS_DIR;
+    rateGuard('create_room', 10, 3600);
+    rateFail('create_room', 3600);
     $clean = cleanTwoUsers($body['users'] ?? null);
     if (!is_dir($ROOMS_DIR)) @mkdir($ROOMS_DIR, 0775, true);
     foreach ($clean as $c) if (findUserRoom($c['name'])) out(['error' => 'username ' . $c['name'] . ' is already taken'], 409);
@@ -200,8 +256,10 @@ function accountCreate(array $body): void {
 // two-passkey account room. The old state.json is copied, never overwritten.
 function accountClaim(array $body): void {
     global $ROOMS_DIR, $STATE_FILE;
+    rateGuard('claim_room', 10, 600);
     $code = (string)($body['code'] ?? '');
     if (!defined('ROOM_CODE') || strpos((string)ROOM_CODE, 'CHANGE_ME') === 0 || !hash_equals((string)ROOM_CODE, $code)) {
+        rateFail('claim_room', 600);
         out(['error' => 'wrong room code'], 403);
     }
     $clean = cleanTwoUsers($body['users'] ?? null);
@@ -235,25 +293,28 @@ function accountClaim(array $body): void {
         out(['error' => 'could not save the room on the host'], 500);
     }
     flock($lock, LOCK_UN); fclose($lock);
+    rateClear('claim_room');
     out(['roomId' => $room['id'], 'name' => $room['users'][0]['name'], 'token' => $token, 'clientId' => $clientId, 'state' => $snap, 'recoveryCode' => $recovery]);
 }
 function accountLogin(array $body): void {
     global $STATE_FILE;
+    rateGuard('login', 12, 600);
     $name = trim((string)($body['name'] ?? ''));
     $pass = (string)($body['passkey'] ?? '');
     $clientId = cleanText($body['clientId'] ?? '', 64) ?: bin2hex(random_bytes(8));
     $hit = $name !== '' ? findUserRoom($name) : null;
     if ($hit) {
         [$file, , $found] = $hit;
-        if (!password_verify($pass, $found['hash'])) out(['error' => 'wrong username or passkey'], 401);
+        if (!password_verify($pass, $found['hash'])) { rateFail('login', 600); out(['error' => 'wrong username or passkey'], 401); }
         [$room, $h] = loadRoomLocked($file);
         $canonical = '';
         foreach ($room['users'] as $u) if (strcasecmp($u['name'], $name) === 0) { $canonical = $u['name']; $hash = $u['hash']; break; }
-        if ($canonical === '' || !password_verify($pass, $hash)) { flock($h, LOCK_UN); fclose($h); out(['error' => 'wrong username or passkey'], 401); }
+        if ($canonical === '' || !password_verify($pass, $hash)) { flock($h, LOCK_UN); fclose($h); rateFail('login', 600); out(['error' => 'wrong username or passkey'], 401); }
         touchUser($room['state'], $clientId, $canonical);
         $token = makeToken($room, $canonical);
         $snap = presentState($room['state']);
         saveRoom($h, $room);
+        rateClear('login');
         out(['roomId' => $room['id'], 'name' => $canonical, 'token' => $token, 'clientId' => $clientId, 'state' => $snap]);
     }
     // the classic single room still works: name + the shared room code (until claimed)
@@ -263,36 +324,42 @@ function accountLogin(array $body): void {
         touchUser($state, $clientId, $name);
         $snap = presentState($state);
         saveState($h, $state);
+        rateClear('login');
         out(['legacy' => true, 'name' => $name, 'code' => $pass, 'clientId' => $clientId, 'state' => $snap]);
     }
+    rateFail('login', 600);
     out(['error' => 'wrong username or passkey'], 401);
 }
 // Reset a forgotten passkey with the room's one-time recovery code and issue a
 // fresh recovery code (the old one stops working).
 function accountRecover(array $body): void {
+    rateGuard('recover', 10, 600);
     $name = trim((string)($body['name'] ?? ''));
     $recovery = normalizeRecoveryCode((string)($body['recoveryCode'] ?? ''));
     $new = (string)($body['passkey'] ?? '');
     if (!validPasskey($new)) out(['error' => 'new passkey needs at least 8 characters'], 400);
     $clientId = cleanText($body['clientId'] ?? '', 64) ?: bin2hex(random_bytes(8));
     $hit = $name !== '' ? findUserRoom($name) : null;
-    if (!$hit) out(['error' => 'wrong username or recovery code'], 401);
+    if (!$hit) { rateFail('recover', 600); out(['error' => 'wrong username or recovery code'], 401); }
     [$file] = $hit;
     [$room, $h] = loadRoomLocked($file);
     if ($recovery === '' || empty($room['recoveryHash']) || !password_verify($recovery, $room['recoveryHash'])) {
         flock($h, LOCK_UN); fclose($h);
+        rateFail('recover', 600);
         out(['error' => 'wrong username or recovery code'], 401);
     }
     $idx = roomUserIndex($room, $name);
-    if ($idx === null) { flock($h, LOCK_UN); fclose($h); out(['error' => 'wrong username or recovery code'], 401); }
+    if ($idx === null) { flock($h, LOCK_UN); fclose($h); rateFail('recover', 600); out(['error' => 'wrong username or recovery code'], 401); }
     $canonical = (string)$room['users'][$idx]['name'];
     $room['users'][$idx]['hash'] = password_hash($new, PASSWORD_DEFAULT);
+    $room['users'][$idx]['tokenVersion'] = (int)($room['users'][$idx]['tokenVersion'] ?? 0) + 1;
     $fresh = newRecoveryCode();
     $room['recoveryHash'] = password_hash(normalizeRecoveryCode($fresh), PASSWORD_DEFAULT);
     touchUser($room['state'], $clientId, $canonical);
     $token = makeToken($room, $canonical);
     $snap = presentState($room['state']);
     saveRoom($h, $room);
+    rateClear('recover');
     out(['roomId' => $room['id'], 'name' => $canonical, 'token' => $token, 'clientId' => $clientId, 'state' => $snap, 'recoveryCode' => $fresh]);
 }
 function pruneSignals(array &$state): void {
@@ -350,8 +417,11 @@ if ($method === 'POST' && $action === 'login') accountLogin($body);
 if ($method === 'POST' && $action === 'recover') accountRecover($body);
 
 // ── resolve the room: an account token first, then the classic shared room code ──
-$token = (string)($body['token'] ?? $_GET['token'] ?? '');
-$code = $method === 'POST' ? (string)($body['code'] ?? '') : (string)($_GET['code'] ?? '');
+// New clients send X-Room-Token / X-Room-Code headers so secrets stay out of URLs.
+$token = trim((string)($_SERVER['HTTP_X_ROOM_TOKEN'] ?? ''));
+if ($token === '') $token = (string)($body['token'] ?? $_GET['token'] ?? '');
+$code = trim((string)($_SERVER['HTTP_X_ROOM_CODE'] ?? ''));
+if ($code === '') $code = $method === 'POST' ? (string)($body['code'] ?? '') : (string)($_GET['code'] ?? '');
 $roomId = null; $authName = null;
 if ($token !== '') {
     $v = verifyToken($token);
@@ -407,7 +477,18 @@ switch ($action) {
         }
         if (!validPasskey($new)) { $persist(); out(presentState($state) + ['error' => 'new passkey needs at least 8 characters'], 400); }
         $room['users'][$idx]['hash'] = password_hash($new, PASSWORD_DEFAULT);
+        $room['users'][$idx]['tokenVersion'] = (int)($room['users'][$idx]['tokenVersion'] ?? 0) + 1;   // revoke old sessions
         $respExtra['passkeyChanged'] = true;
+        $respExtra['token'] = makeToken($room, (string)$authName);
+        break;
+    }
+    case 'sessions_revoke': {
+        if ($roomId === null) { $persist(); out(presentState($state) + ['error' => 'this room uses a shared room code — create or claim an account room to use passkeys'], 403); }
+        $idx = roomUserIndex($room, (string)$authName);
+        if ($idx === null) { $persist(); out(presentState($state) + ['error' => 'account not found'], 404); }
+        $room['users'][$idx]['tokenVersion'] = (int)($room['users'][$idx]['tokenVersion'] ?? 0) + 1;
+        $respExtra['sessionsRevoked'] = true;
+        $respExtra['token'] = makeToken($room, (string)$authName);
         break;
     }
     case 'passkey_reset': {
@@ -420,6 +501,7 @@ switch ($action) {
         foreach (($room['users'] ?? []) as $i => $u) if ((int)$i !== $idx) { $other = (int)$i; break; }
         if ($other === null) { $persist(); out(presentState($state) + ['error' => 'partner account not found'], 404); }
         $room['users'][$other]['hash'] = password_hash($new, PASSWORD_DEFAULT);
+        $room['users'][$other]['tokenVersion'] = (int)($room['users'][$other]['tokenVersion'] ?? 0) + 1;   // revoke partner's old sessions
         $respExtra['resetName'] = (string)$room['users'][$other]['name'];
         break;
     }

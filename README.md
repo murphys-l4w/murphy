@@ -69,7 +69,14 @@ stored only as a hash on the server). If someone forgets their passkey, open **A
 in the menu: change your own passkey (your current passkey is required), or set a new passkey for
 your partner while logged in. On the gate, **Forgot your passkey? Use a recovery code** resets a
 forgotten passkey with the room recovery code; each code works once and is replaced with a fresh
-one after use. **Log out** clears the saved login on that device.
+one after use. **Log out** clears the saved login on that device; **Log out my other devices** in
+the account dialog invalidates the account's sessions on every device except the current one.
+
+Security notes: changing, resetting, or recovering a passkey immediately revokes that user's old
+session tokens (the current device receives a fresh one). Session tokens are sent in request
+headers instead of URLs, failed logins/recoveries/claims and room creation are rate-limited per
+IP address, and the site sends standard security headers (HSTS, nosniff, frame denial, referrer
+and permissions policies).
 - **Menu** — Home, Search, Album, History, Queue, the accent color, Account & passkeys and Log out live in the **☰** menu.
   Secondary actions use icon-only controls; each track row has a single **⋯** action menu.
 - **Look** — the clean CLI theme by default: JetBrains Mono, white on black, thin borders,

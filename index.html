@@ -7,7 +7,7 @@
 <meta name="description" content="Murphy is a private shared-room music player for two people: one queue, one YouTube player on screen, a shared album and notes. No solo mode.">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2309090b'/%3E%3Cpath d='M25 20l20 12-20 12z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=5.4">
+<link rel="stylesheet" href="css/style.css?v=5.5">
 </head>
 <body>
 <div id="ambient"></div>
@@ -327,6 +327,12 @@
       <p class="gate-error" id="acctResetErr" hidden></p>
       <button type="button" class="btn btn-ghost gate-btn" id="acctResetBtn">Set partner's passkey</button>
     </div>
+    <div class="acct-section" id="acctSessionsSection">
+      <h2>Sessions</h2>
+      <p class="gate-note">If you signed in on another device that shouldn't stay logged in, log out every device for your account except this one.</p>
+      <p class="gate-error" id="acctRevokeErr" hidden></p>
+      <button type="button" class="btn btn-ghost gate-btn" id="acctRevokeBtn">Log out my other devices</button>
+    </div>
     <p class="gate-note" id="acctLegacyNote" hidden>This room still uses the old shared room code. Claim the room to switch to usernames and passkeys.</p>
     <button type="button" class="btn btn-ghost gate-btn" id="acctDoneBtn">Done</button>
   </div>
@@ -344,6 +350,6 @@
 </div>
 
 <div id="toast" role="status"></div>
-<script src="js/app.js?v=5.4"></script>
+<script src="js/app.js?v=5.5"></script>
 </body>
 </html>

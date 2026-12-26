@@ -475,14 +475,14 @@ async function resolveVideoId(track) {
 }
 
 /* ── room sync client ──────────────────────────────────────────── */
-const identityBody = () => (ME && ME.token) ? { token: ME.token } : { code: (ME && ME.code) || '' };
+const identityHeaders = () => (ME && ME.token) ? { 'X-Room-Token': ME.token } : { 'X-Room-Code': (ME && ME.code) || '' };
 const newClientId = () => crypto.randomUUID ? crypto.randomUUID() : 'c' + Date.now() + Math.random().toString(36).slice(2);
 async function apiPost(action, payload = {}) {
   if (!ME) return null;
   try {
     const r = await fetch('api/sync.php', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...identityBody(), clientId: ME.clientId, name: ME.name, action, ...payload }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...identityHeaders() },
+      body: JSON.stringify({ clientId: ME.clientId, name: ME.name, action, ...payload }),
     });
     const j = await r.json().catch(() => ({}));
     const quiet = action === 'join' || action === 'passkey_change' || action === 'passkey_reset';
@@ -503,8 +503,7 @@ async function apiPost(action, payload = {}) {
 async function apiGet() {
   if (!ME || !S.joined) return;
   try {
-    const q = ME.token ? 'token=' + encodeURIComponent(ME.token) : 'code=' + encodeURIComponent(ME.code || '');
-    const r = await fetch('api/sync.php?' + q);
+    const r = await fetch('api/sync.php', { headers: identityHeaders(), cache: 'no-store' });
     if (r.status === 403) { const e = await r.json().catch(() => null); showGate((e && e.error) || 'session expired or wrong room code — log in again'); return; }
     const j = await r.json().catch(() => null);
     if (j) processSignals(j);
@@ -1261,7 +1260,8 @@ window.addEventListener('pagehide', () => {
   if (!RTC.on || !ME || !navigator.sendBeacon) return;
   const to = peerClientId();
   try {
-    const send = body => navigator.sendBeacon('api/sync.php', new Blob([JSON.stringify({ code: ME.code, clientId: ME.clientId, name: ME.name, ...body })], { type: 'application/json' }));
+    const auth = ME.token ? { token: ME.token } : { code: ME.code };
+    const send = body => navigator.sendBeacon('api/sync.php', new Blob([JSON.stringify({ ...auth, clientId: ME.clientId, name: ME.name, ...body })], { type: 'application/json' }));
     if (to) send({ action: 'rtc_signal', to, payload: JSON.stringify({ type: 'bye' }) });
     send({ action: 'mic', on: false });
   } catch {}
@@ -1928,9 +1928,10 @@ function bindUI() {
     $('#acctWho').textContent = ME ? `Signed in as ${ME.name}` : '';
     $('#acctPasskeySection').hidden = !acct;
     $('#acctPartnerSection').hidden = !acct;
+    $('#acctSessionsSection').hidden = !acct;
     $('#acctLegacyNote').hidden = acct;
     ['#acctCurrent', '#acctNew', '#acctNew2', '#acctPartnerNew', '#acctPartnerNew2'].forEach(s => { const el = $(s); if (el) el.value = ''; });
-    setAcctErr('#acctChangeErr', ''); setAcctErr('#acctResetErr', '');
+    setAcctErr('#acctChangeErr', ''); setAcctErr('#acctResetErr', ''); setAcctErr('#acctRevokeErr', '');
     setMenu(false);
     acctModal.hidden = false;
     if (acct) setTimeout(() => $('#acctCurrent')?.focus(), 60);
@@ -1949,11 +1950,25 @@ function bindUI() {
     const r = await apiPost('passkey_change', { currentPasskey: current, passkey: n1 });
     btn.disabled = false;
     if (r && r.passkeyChanged) {
+      if (r.token) { ME.token = r.token; save('murphy_identity', ME); }   // old sessions were revoked; keep this device signed in
       $('#acctCurrent').value = ''; $('#acctNew').value = ''; $('#acctNew2').value = '';
       closeAcctModal();
       toast('your passkey was changed');
     } else {
       setAcctErr('#acctChangeErr', (r && r.error) || 'could not change your passkey');
+    }
+  });
+  $('#acctRevokeBtn')?.addEventListener('click', async () => {
+    setAcctErr('#acctRevokeErr', '');
+    const btn = $('#acctRevokeBtn'); btn.disabled = true;
+    const r = await apiPost('sessions_revoke', {});
+    btn.disabled = false;
+    if (r && r.sessionsRevoked && r.token) {
+      ME.token = r.token; save('murphy_identity', ME);
+      closeAcctModal();
+      toast('other devices were logged out');
+    } else {
+      setAcctErr('#acctRevokeErr', (r && r.error) || 'could not log out other devices');
     }
   });
   $('#acctResetBtn')?.addEventListener('click', async () => {
