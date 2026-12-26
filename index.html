@@ -7,7 +7,7 @@
 <meta name="description" content="Murphy is a private shared-room music player for two people: one queue, one YouTube player on screen, a shared album and notes. No solo mode.">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2309090b'/%3E%3Cpath d='M25 20l20 12-20 12z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="css/style.css?v=5.3">
+<link rel="stylesheet" href="css/style.css?v=5.4">
 </head>
 <body>
 <div id="ambient"></div>
@@ -38,6 +38,7 @@
     <symbol id="i-more" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></symbol>
     <symbol id="i-quote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h11M4 17h14"/></symbol>
     <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m11 12 9-9M16 7l3 3M19 4l2 2"/></symbol>
   </defs>
 </svg>
 
@@ -55,6 +56,13 @@
     <div id="gateLoginFields">
       <label>Your name<input id="gateName" autocomplete="username" maxlength="30" placeholder="your username" required></label>
       <label>Your passkey<input id="gateCode" type="password" autocomplete="current-password" placeholder="your passkey" required></label>
+      <button type="button" class="gate-link" id="gateRecoverOpen">Forgot your passkey? Use a recovery code</button>
+    </div>
+    <div id="gateRecoverFields" hidden>
+      <button type="button" class="gate-link" id="gateRecoverBack">← Back to log in</button>
+      <label>Your name<input id="recoverName" autocomplete="username" maxlength="20" placeholder="your username"></label>
+      <label>Room recovery code<input id="recoverCode" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></label>
+      <label>New passkey<input id="recoverKey" type="password" autocomplete="new-password" placeholder="8+ characters"></label>
     </div>
     <div id="gateCreateFields" hidden>
       <label>First name<input id="createName1" autocomplete="off" maxlength="20" placeholder="e.g. ravenSapling" required></label>
@@ -252,7 +260,8 @@
   </div>
 
   <div class="side-foot">
-    <button class="btn btn-ghost btn-sm" id="identityBtn"><svg class="ic"><use href="#i-users"/></svg> Switch user</button>
+    <button class="btn btn-ghost btn-sm" id="accountBtn"><svg class="ic"><use href="#i-key"/></svg> Account &amp; passkeys</button>
+    <button class="btn btn-ghost btn-sm" id="identityBtn"><svg class="ic"><use href="#i-users"/></svg> Log out</button>
     <p class="tiny">Private room · official YouTube player</p>
   </div>
 </aside>
@@ -296,7 +305,45 @@
   </div>
 </div>
 
+<!-- account & passkeys modal -->
+<div id="acctModal" class="modal-overlay" hidden>
+  <div class="gate-card acct-card">
+    <button type="button" class="icon-btn acct-close" id="acctClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h1>Account</h1>
+    <p class="gate-sub" id="acctWho">Signed in</p>
+    <div class="acct-section" id="acctPasskeySection">
+      <h2>Change my passkey</h2>
+      <label>Current passkey<input id="acctCurrent" type="password" autocomplete="current-password" placeholder="your current passkey"></label>
+      <label>New passkey<input id="acctNew" type="password" autocomplete="new-password" placeholder="8+ characters"></label>
+      <label>Confirm new passkey<input id="acctNew2" type="password" autocomplete="new-password" placeholder="repeat new passkey"></label>
+      <p class="gate-error" id="acctChangeErr" hidden></p>
+      <button type="button" class="btn btn-acc gate-btn" id="acctChangeBtn">Change my passkey</button>
+    </div>
+    <div class="acct-section" id="acctPartnerSection">
+      <h2>Reset partner's passkey</h2>
+      <p class="gate-note">If your partner forgot their passkey, set a new one for them and tell them privately. Their old passkey stops working.</p>
+      <label>Partner's new passkey<input id="acctPartnerNew" type="password" autocomplete="new-password" placeholder="8+ characters"></label>
+      <label>Confirm passkey<input id="acctPartnerNew2" type="password" autocomplete="new-password" placeholder="repeat new passkey"></label>
+      <p class="gate-error" id="acctResetErr" hidden></p>
+      <button type="button" class="btn btn-ghost gate-btn" id="acctResetBtn">Set partner's passkey</button>
+    </div>
+    <p class="gate-note" id="acctLegacyNote" hidden>This room still uses the old shared room code. Claim the room to switch to usernames and passkeys.</p>
+    <button type="button" class="btn btn-ghost gate-btn" id="acctDoneBtn">Done</button>
+  </div>
+</div>
+
+<!-- recovery code modal (shown once) -->
+<div id="recoveryModal" class="modal-overlay" hidden>
+  <div class="gate-card recovery-card">
+    <h1>Recovery code</h1>
+    <p class="gate-sub" id="recoveryIntro">Save this code somewhere safe. It works once to reset a forgotten passkey from the gate — a new code is issued after each use.</p>
+    <div class="recovery-code" id="recoveryCodeText"></div>
+    <button type="button" class="btn btn-ghost btn-sm" id="recoveryCopyBtn">Copy code</button>
+    <button type="button" class="btn btn-acc gate-btn" id="recoveryDoneBtn">I saved it</button>
+  </div>
+</div>
+
 <div id="toast" role="status"></div>
-<script src="js/app.js?v=5.3"></script>
+<script src="js/app.js?v=5.4"></script>
 </body>
 </html>

@@ -137,6 +137,9 @@ function findUserRoom(string $name): ?array {
     }
     return null;
 }
+function validPasskey($p): bool {
+    return is_string($p) && strlen($p) >= 8 && strlen($p) <= 100;
+}
 function cleanTwoUsers($users): array {
     if (!is_array($users) || count($users) !== 2) out(['error' => 'two usernames and their passkeys are required'], 400);
     $clean = [];
@@ -144,11 +147,25 @@ function cleanTwoUsers($users): array {
         $n = trim((string)($u['name'] ?? ''));
         $p = (string)($u['passkey'] ?? '');
         if (!preg_match('/^[A-Za-z0-9._-]{2,20}$/', $n)) out(['error' => 'usernames: 2-20 letters, numbers, dot, dash or underscore'], 400);
-        if (strlen($p) < 8 || strlen($p) > 100) out(['error' => 'each passkey needs at least 8 characters'], 400);
+        if (!validPasskey($p)) out(['error' => 'each passkey needs at least 8 characters'], 400);
         $clean[] = ['name' => $n, 'passkey' => $p];
     }
     if (strcasecmp($clean[0]['name'], $clean[1]['name']) === 0) out(['error' => 'the two usernames must be different'], 400);
     return $clean;
+}
+function newRecoveryCode(): string {
+    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // 32 chars, no 0/O/1/I
+    $bytes = random_bytes(16);
+    $raw = '';
+    for ($i = 0; $i < 16; $i++) $raw .= $alphabet[ord($bytes[$i]) % 32];
+    return implode('-', str_split($raw, 4));
+}
+function normalizeRecoveryCode(string $code): string {
+    return preg_replace('/[^A-Z0-9]/', '', strtoupper(trim($code))) ?? '';
+}
+function roomUserIndex(array $room, string $name): ?int {
+    foreach (($room['users'] ?? []) as $i => $u) if (strcasecmp((string)($u['name'] ?? ''), $name) === 0) return (int)$i;
+    return null;
 }
 function makeRoom(array $clean, array $state, bool $claimed = false): array {
     $room = ['id' => bin2hex(random_bytes(8)), 'createdAt' => time(), 'authSecret' => bin2hex(random_bytes(32)), 'users' => [], 'state' => $state];
@@ -170,12 +187,14 @@ function accountCreate(array $body): void {
     if (!is_dir($ROOMS_DIR)) @mkdir($ROOMS_DIR, 0775, true);
     foreach ($clean as $c) if (findUserRoom($c['name'])) out(['error' => 'username ' . $c['name'] . ' is already taken'], 409);
     $clientId = cleanText($body['clientId'] ?? '', 64) ?: bin2hex(random_bytes(8));
+    $recovery = newRecoveryCode();
     $room = makeRoom($clean, defaultState());
+    $room['recoveryHash'] = password_hash(normalizeRecoveryCode($recovery), PASSWORD_DEFAULT);
     touchUser($room['state'], $clientId, $room['users'][0]['name']);
     $token = makeToken($room, $room['users'][0]['name']);
     $snap = presentState($room['state']);
     if (file_put_contents(roomPath($room['id']), json_encode($room), LOCK_EX) === false) out(['error' => 'could not save the room on the host'], 500);
-    out(['roomId' => $room['id'], 'name' => $room['users'][0]['name'], 'token' => $token, 'clientId' => $clientId, 'state' => $snap]);
+    out(['roomId' => $room['id'], 'name' => $room['users'][0]['name'], 'token' => $token, 'clientId' => $clientId, 'state' => $snap, 'recoveryCode' => $recovery]);
 }
 // Move the classic single room (shared ROOM_CODE + data/state.json) into a
 // two-passkey account room. The old state.json is copied, never overwritten.
@@ -205,7 +224,9 @@ function accountClaim(array $body): void {
     } else {
         $state = defaultState();
     }
+    $recovery = newRecoveryCode();
     $room = makeRoom($clean, $state, true);
+    $room['recoveryHash'] = password_hash(normalizeRecoveryCode($recovery), PASSWORD_DEFAULT);
     touchUser($room['state'], $clientId, $room['users'][0]['name']);
     $token = makeToken($room, $room['users'][0]['name']);
     $snap = presentState($room['state']);
@@ -214,7 +235,7 @@ function accountClaim(array $body): void {
         out(['error' => 'could not save the room on the host'], 500);
     }
     flock($lock, LOCK_UN); fclose($lock);
-    out(['roomId' => $room['id'], 'name' => $room['users'][0]['name'], 'token' => $token, 'clientId' => $clientId, 'state' => $snap]);
+    out(['roomId' => $room['id'], 'name' => $room['users'][0]['name'], 'token' => $token, 'clientId' => $clientId, 'state' => $snap, 'recoveryCode' => $recovery]);
 }
 function accountLogin(array $body): void {
     global $STATE_FILE;
@@ -245,6 +266,34 @@ function accountLogin(array $body): void {
         out(['legacy' => true, 'name' => $name, 'code' => $pass, 'clientId' => $clientId, 'state' => $snap]);
     }
     out(['error' => 'wrong username or passkey'], 401);
+}
+// Reset a forgotten passkey with the room's one-time recovery code and issue a
+// fresh recovery code (the old one stops working).
+function accountRecover(array $body): void {
+    $name = trim((string)($body['name'] ?? ''));
+    $recovery = normalizeRecoveryCode((string)($body['recoveryCode'] ?? ''));
+    $new = (string)($body['passkey'] ?? '');
+    if (!validPasskey($new)) out(['error' => 'new passkey needs at least 8 characters'], 400);
+    $clientId = cleanText($body['clientId'] ?? '', 64) ?: bin2hex(random_bytes(8));
+    $hit = $name !== '' ? findUserRoom($name) : null;
+    if (!$hit) out(['error' => 'wrong username or recovery code'], 401);
+    [$file] = $hit;
+    [$room, $h] = loadRoomLocked($file);
+    if ($recovery === '' || empty($room['recoveryHash']) || !password_verify($recovery, $room['recoveryHash'])) {
+        flock($h, LOCK_UN); fclose($h);
+        out(['error' => 'wrong username or recovery code'], 401);
+    }
+    $idx = roomUserIndex($room, $name);
+    if ($idx === null) { flock($h, LOCK_UN); fclose($h); out(['error' => 'wrong username or recovery code'], 401); }
+    $canonical = (string)$room['users'][$idx]['name'];
+    $room['users'][$idx]['hash'] = password_hash($new, PASSWORD_DEFAULT);
+    $fresh = newRecoveryCode();
+    $room['recoveryHash'] = password_hash(normalizeRecoveryCode($fresh), PASSWORD_DEFAULT);
+    touchUser($room['state'], $clientId, $canonical);
+    $token = makeToken($room, $canonical);
+    $snap = presentState($room['state']);
+    saveRoom($h, $room);
+    out(['roomId' => $room['id'], 'name' => $canonical, 'token' => $token, 'clientId' => $clientId, 'state' => $snap, 'recoveryCode' => $fresh]);
 }
 function pruneSignals(array &$state): void {
     if (!isset($state['signals']) || !is_array($state['signals'])) { $state['signals'] = []; return; }
@@ -298,6 +347,7 @@ $clientId = cleanText($body['clientId'] ?? '', 64);
 if ($method === 'POST' && $action === 'create_room') accountCreate($body);
 if ($method === 'POST' && $action === 'claim_room') accountClaim($body);
 if ($method === 'POST' && $action === 'login') accountLogin($body);
+if ($method === 'POST' && $action === 'recover') accountRecover($body);
 
 // ── resolve the room: an account token first, then the classic shared room code ──
 $token = (string)($body['token'] ?? $_GET['token'] ?? '');
@@ -345,6 +395,34 @@ switch ($action) {
     case 'view':
     case 'selection':
         break;
+
+    case 'passkey_change': {
+        if ($roomId === null) { $persist(); out(presentState($state) + ['error' => 'this room uses a shared room code — create or claim an account room to use passkeys'], 403); }
+        $idx = roomUserIndex($room, (string)$authName);
+        if ($idx === null) { $persist(); out(presentState($state) + ['error' => 'account not found'], 404); }
+        $current = (string)($body['currentPasskey'] ?? '');
+        $new = (string)($body['passkey'] ?? '');
+        if ($current === '' || !password_verify($current, $room['users'][$idx]['hash'])) {
+            $persist(); out(presentState($state) + ['error' => 'current passkey is wrong'], 403);
+        }
+        if (!validPasskey($new)) { $persist(); out(presentState($state) + ['error' => 'new passkey needs at least 8 characters'], 400); }
+        $room['users'][$idx]['hash'] = password_hash($new, PASSWORD_DEFAULT);
+        $respExtra['passkeyChanged'] = true;
+        break;
+    }
+    case 'passkey_reset': {
+        if ($roomId === null) { $persist(); out(presentState($state) + ['error' => 'this room uses a shared room code — create or claim an account room to use passkeys'], 403); }
+        $idx = roomUserIndex($room, (string)$authName);
+        if ($idx === null) { $persist(); out(presentState($state) + ['error' => 'account not found'], 404); }
+        $new = (string)($body['passkey'] ?? '');
+        if (!validPasskey($new)) { $persist(); out(presentState($state) + ['error' => 'new passkey needs at least 8 characters'], 400); }
+        $other = null;
+        foreach (($room['users'] ?? []) as $i => $u) if ((int)$i !== $idx) { $other = (int)$i; break; }
+        if ($other === null) { $persist(); out(presentState($state) + ['error' => 'partner account not found'], 404); }
+        $room['users'][$other]['hash'] = password_hash($new, PASSWORD_DEFAULT);
+        $respExtra['resetName'] = (string)$room['users'][$other]['name'];
+        break;
+    }
 
     case 'mic':   // presence flag only (shown next to your name) — no seq bump
         $state['users'][$clientId]['mic'] = !empty($body['on']);

@@ -485,12 +485,13 @@ async function apiPost(action, payload = {}) {
       body: JSON.stringify({ ...identityBody(), clientId: ME.clientId, name: ME.name, action, ...payload }),
     });
     const j = await r.json().catch(() => ({}));
+    const quiet = action === 'join' || action === 'passkey_change' || action === 'passkey_reset';
     if (r.status === 403 && action !== 'join') {
       if (j && /room code|session|passkeys/.test(j.error || '')) { showGate(j.error); return j; }
-      toast((j && j.error) || 'not allowed');   // e.g. editing someone else's note
+      if (!quiet) toast((j && j.error) || 'not allowed');   // e.g. editing someone else's note
       return j;
     }
-    if (r.status >= 400) { if (j && j.error && action !== 'join') toast(j.error); return j; }
+    if (r.status >= 400) { if (j && j.error && !quiet) toast(j.error); return j; }
     if (j) processSignals(j);
     if (j && typeof j.seq === 'number' && j.seq >= S.seq) {
       if (!VOICE_ACTIONS.has(action)) S.lastOwnSeq = j.seq;
@@ -1727,6 +1728,7 @@ document.addEventListener('keydown', e => {
 function showGate(msg) {
   if (S.joined) { S.joined = false; S.seq = 0; S.lastOwnSeq = -1; S._stateSeen = false; }
   else S.joined = false;
+  const am = $('#acctModal'); if (am) am.hidden = true;
   try { if (ytPlayer && ytReady) ytPlayer.pauseVideo(); } catch {}
   const g = $('#gate'); g.hidden = false;
   if (msg) { const e = $('#gateError'); e.hidden = false; e.textContent = msg; }
@@ -1743,6 +1745,14 @@ function enterRoom(r) {
   tlog(`joined room as <span class="tl-acc">${esc(ME.name)}</span> · seq ${r.seq} · ${partnerUser() ? 'partner online' : 'partner offline — they will join at the current spot'}`);
   startSyncLoops();
   updatePlayerUI();
+}
+const RECOVERY_INTRO = 'Save this code somewhere safe. It works once to reset a forgotten passkey from the gate — a new code is issued after each use.';
+function showRecoveryModal(code, intro = RECOVERY_INTRO) {
+  const m = $('#recoveryModal'); if (!m) return;
+  $('#recoveryCodeText').textContent = code || '';
+  const sub = $('#recoveryIntro'); if (sub) sub.textContent = intro;
+  m.hidden = false;
+  setTimeout(() => { const b = $('#recoveryDoneBtn'); if (b) b.focus(); }, 50);
 }
 async function joinRoom(name, code, clientId) {
   ME = { clientId: clientId || (ME && ME.clientId) || newClientId(), name, code };
@@ -1781,6 +1791,7 @@ async function createRoom(users) {
   if (!r.token) { gateErr('unexpected reply from the server'); return false; }
   ME = { clientId, name: r.name, token: r.token };
   enterRoom(r.state);
+  if (r.recoveryCode) showRecoveryModal(r.recoveryCode);
   return true;
 }
 async function claimRoom(code, users) {
@@ -1791,6 +1802,18 @@ async function claimRoom(code, users) {
   if (!r.token) { gateErr('unexpected reply from the server'); return false; }
   ME = { clientId, name: r.name, token: r.token };
   enterRoom(r.state);
+  if (r.recoveryCode) showRecoveryModal(r.recoveryCode);
+  return true;
+}
+async function recoverRoom(name, recoveryCode, passkey) {
+  const clientId = (ME && ME.clientId) || newClientId();
+  const r = await apiRaw({ action: 'recover', name, recoveryCode, passkey, clientId });
+  if (!r) { gateErr('could not reach the room server'); return false; }
+  if (r.error) { gateErr(r.error); return false; }
+  if (!r.token) { gateErr('unexpected reply from the server'); return false; }
+  ME = { clientId, name: r.name, token: r.token };
+  enterRoom(r.state);
+  showRecoveryModal(r.recoveryCode, 'Your old recovery code was used and replaced with a new one. Save this new code somewhere safe — it works once to reset a forgotten passkey.');
   return true;
 }
 async function resumeSession() {
@@ -1839,21 +1862,26 @@ function bindUI() {
     $$('#gateLoginFields input').forEach(i => { i.disabled = gateMode !== 'login'; });
     $$('#gateCreateFields input').forEach(i => { i.disabled = gateMode !== 'create'; });
     $$('#gateClaimFields input').forEach(i => { i.disabled = gateMode !== 'claim'; });
+    $$('#gateRecoverFields input').forEach(i => { i.disabled = gateMode !== 'recover'; });
   };
-  syncGateFields();
-  const gateSubmitLabels = { login: 'Enter room', create: 'Create room', claim: 'Claim room' };
-  const gateFirstInputs = { login: '#gateName', create: '#createName1', claim: '#claimCode' };
-  $$('#gateModes [data-gate]').forEach(b => b.addEventListener('click', () => {
-    gateMode = b.dataset.gate;
-    $$('#gateModes [data-gate]').forEach(x => x.classList.toggle('active', x === b));
+  const gateSubmitLabels = { login: 'Enter room', create: 'Create room', claim: 'Claim room', recover: 'Recover room' };
+  const gateFirstInputs = { login: '#gateName', create: '#createName1', claim: '#claimCode', recover: '#recoverName' };
+  const setGateMode = mode => {
+    gateMode = mode;
+    $$('#gateModes [data-gate]').forEach(x => x.classList.toggle('active', x.dataset.gate === mode));
     $('#gateLoginFields').hidden = gateMode !== 'login';
     $('#gateCreateFields').hidden = gateMode !== 'create';
     $('#gateClaimFields').hidden = gateMode !== 'claim';
+    $('#gateRecoverFields').hidden = gateMode !== 'recover';
     const lbl = $('#gateSubmitLabel'); if (lbl) lbl.textContent = gateSubmitLabels[gateMode] || 'Enter room';
     $('#gateError').hidden = true;
     syncGateFields();
     setTimeout(() => $(gateFirstInputs[gateMode])?.focus(), 30);
-  }));
+  };
+  syncGateFields();
+  $$('#gateModes [data-gate]').forEach(b => b.addEventListener('click', () => setGateMode(b.dataset.gate)));
+  $('#gateRecoverOpen')?.addEventListener('click', () => setGateMode('recover'));
+  $('#gateRecoverBack')?.addEventListener('click', () => setGateMode('login'));
   $('#gateForm').addEventListener('submit', async e => {
     e.preventDefault();
     $('#gateError').hidden = true;
@@ -1872,10 +1900,77 @@ function bindUI() {
       ];
       if (!code || !users[0].name || !users[0].passkey || !users[1].name || !users[1].passkey) { gateErr('fill the room code, both usernames and both passkeys'); return; }
       await claimRoom(code, users);
+    } else if (gateMode === 'recover') {
+      const name = $('#recoverName').value.trim(), code = $('#recoverCode').value.trim(), passkey = $('#recoverKey').value;
+      if (!name || !code || !passkey) { gateErr('fill your name, recovery code and new passkey'); return; }
+      if (passkey.length < 8) { gateErr('new passkey needs at least 8 characters'); return; }
+      await recoverRoom(name, code, passkey);
     } else {
       const name = $('#gateName').value.trim(), passkey = $('#gateCode').value;
       if (!name || !passkey) return;
       await loginRoom(name, passkey);
+    }
+  });
+  // recovery modal
+  $('#recoveryCopyBtn')?.addEventListener('click', async () => {
+    const code = $('#recoveryCodeText')?.textContent || '';
+    try { await navigator.clipboard.writeText(code); toast('recovery code copied'); }
+    catch { toast('select the code and copy it'); }
+  });
+  $('#recoveryDoneBtn')?.addEventListener('click', () => { const m = $('#recoveryModal'); if (m) m.hidden = true; });
+  // account & passkeys modal
+  const acctModal = $('#acctModal');
+  const setAcctErr = (sel, msg) => { const el = $(sel); if (!el) return; if (msg) { el.hidden = false; el.textContent = msg; } else el.hidden = true; };
+  const closeAcctModal = () => { if (acctModal) acctModal.hidden = true; };
+  const openAcctModal = () => {
+    if (!acctModal) return;
+    const acct = !!(ME && ME.token);
+    $('#acctWho').textContent = ME ? `Signed in as ${ME.name}` : '';
+    $('#acctPasskeySection').hidden = !acct;
+    $('#acctPartnerSection').hidden = !acct;
+    $('#acctLegacyNote').hidden = acct;
+    ['#acctCurrent', '#acctNew', '#acctNew2', '#acctPartnerNew', '#acctPartnerNew2'].forEach(s => { const el = $(s); if (el) el.value = ''; });
+    setAcctErr('#acctChangeErr', ''); setAcctErr('#acctResetErr', '');
+    setMenu(false);
+    acctModal.hidden = false;
+    if (acct) setTimeout(() => $('#acctCurrent')?.focus(), 60);
+  };
+  $('#accountBtn')?.addEventListener('click', openAcctModal);
+  $('#acctClose')?.addEventListener('click', closeAcctModal);
+  $('#acctDoneBtn')?.addEventListener('click', closeAcctModal);
+  acctModal?.addEventListener('click', e => { if (e.target === acctModal) closeAcctModal(); });
+  $('#acctChangeBtn')?.addEventListener('click', async () => {
+    setAcctErr('#acctChangeErr', '');
+    const current = $('#acctCurrent').value, n1 = $('#acctNew').value, n2 = $('#acctNew2').value;
+    if (!current || !n1 || !n2) { setAcctErr('#acctChangeErr', 'fill your current passkey and the new passkey twice'); return; }
+    if (n1.length < 8) { setAcctErr('#acctChangeErr', 'new passkey needs at least 8 characters'); return; }
+    if (n1 !== n2) { setAcctErr('#acctChangeErr', 'the new passkeys do not match'); return; }
+    const btn = $('#acctChangeBtn'); btn.disabled = true;
+    const r = await apiPost('passkey_change', { currentPasskey: current, passkey: n1 });
+    btn.disabled = false;
+    if (r && r.passkeyChanged) {
+      $('#acctCurrent').value = ''; $('#acctNew').value = ''; $('#acctNew2').value = '';
+      closeAcctModal();
+      toast('your passkey was changed');
+    } else {
+      setAcctErr('#acctChangeErr', (r && r.error) || 'could not change your passkey');
+    }
+  });
+  $('#acctResetBtn')?.addEventListener('click', async () => {
+    setAcctErr('#acctResetErr', '');
+    const n1 = $('#acctPartnerNew').value, n2 = $('#acctPartnerNew2').value;
+    if (!n1 || !n2) { setAcctErr('#acctResetErr', 'fill the new partner passkey twice'); return; }
+    if (n1.length < 8) { setAcctErr('#acctResetErr', 'new passkey needs at least 8 characters'); return; }
+    if (n1 !== n2) { setAcctErr('#acctResetErr', 'the new passkeys do not match'); return; }
+    const btn = $('#acctResetBtn'); btn.disabled = true;
+    const r = await apiPost('passkey_reset', { passkey: n1 });
+    btn.disabled = false;
+    if (r && r.resetName) {
+      $('#acctPartnerNew').value = ''; $('#acctPartnerNew2').value = '';
+      closeAcctModal();
+      toast(`new passkey set for ${r.resetName}`);
+    } else {
+      setAcctErr('#acctResetErr', (r && r.error) || 'could not reset the partner passkey');
     }
   });
   $('#identityBtn').addEventListener('click', () => { localStorage.removeItem('murphy_identity'); location.reload(); });
@@ -2034,7 +2129,11 @@ function bindUI() {
   });
   // keyboard shortcuts
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { openQueue(false); closeTrackMenu(); document.body.classList.remove('nav-open'); $('#menuBtn')?.setAttribute('aria-expanded','false'); if (isMobile()) closePcTabs(); if (document.body.classList.contains('player-full')) setPlayerFull(false); return; }
+    if (e.key === 'Escape') {
+      const rm = $('#recoveryModal'); if (rm && !rm.hidden) return;   // don't lose the one-time code by accident
+      const am = $('#acctModal'); if (am && !am.hidden) { am.hidden = true; return; }
+      openQueue(false); closeTrackMenu(); document.body.classList.remove('nav-open'); $('#menuBtn')?.setAttribute('aria-expanded','false'); if (isMobile()) closePcTabs(); if (document.body.classList.contains('player-full')) setPlayerFull(false); return;
+    }
     if (e.key === '/') {
       if (document.activeElement === cliInput) return;
       e.preventDefault();

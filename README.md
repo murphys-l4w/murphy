@@ -63,7 +63,14 @@ entering your name and that code on the gate joins it. To move that room onto pa
 its queue, notes, history, album and playback are copied into a new account room, `data/state.json`
 is left untouched as a backup, and the old shared code stops working. A classic room can only be
 claimed once.
-- **Menu** — Home, Search, Album, History, Queue and the accent color live in the **☰** menu.
+
+Creating or claiming a room shows a **room recovery code** once — save it somewhere safe (it is
+stored only as a hash on the server). If someone forgets their passkey, open **Account & passkeys**
+in the menu: change your own passkey (your current passkey is required), or set a new passkey for
+your partner while logged in. On the gate, **Forgot your passkey? Use a recovery code** resets a
+forgotten passkey with the room recovery code; each code works once and is replaced with a fresh
+one after use. **Log out** clears the saved login on that device.
+- **Menu** — Home, Search, Album, History, Queue, the accent color, Account & passkeys and Log out live in the **☰** menu.
   Secondary actions use icon-only controls; each track row has a single **⋯** action menu.
 - **Look** — the clean CLI theme by default: JetBrains Mono, white on black, thin borders,
   square panels, a `$` prompt in the search line, `~/` path labels in the menu and `#` section

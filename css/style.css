@@ -91,10 +91,27 @@ body.has-track #ambient::after,body.ambient-idle #ambient::after{
 .gate-mode{flex:1;padding:8px 6px;border-radius:10px;font-size:12.5px;color:var(--mut);transition:.15s;white-space:nowrap}
 .gate-mode:hover{color:var(--txt)}
 .gate-mode.active{background:var(--acc-soft);color:var(--txt)}
-#gateLoginFields,#gateCreateFields,#gateClaimFields{display:flex;flex-direction:column;gap:14px}
-#gateLoginFields[hidden],#gateCreateFields[hidden],#gateClaimFields[hidden]{display:none}
+#gateLoginFields,#gateCreateFields,#gateClaimFields,#gateRecoverFields{display:flex;flex-direction:column;gap:14px}
+#gateLoginFields[hidden],#gateCreateFields[hidden],#gateClaimFields[hidden],#gateRecoverFields[hidden]{display:none}
 .gate-note{margin:0;font-size:11.5px;line-height:1.55;color:var(--dim)}
+.gate-link{align-self:flex-start;background:none;border:0;padding:0;color:var(--mut);font:inherit;font-size:11.5px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;text-align:left}
+.gate-link:hover{color:var(--txt)}
 @media (max-width:360px){.gate-modes{gap:2px;padding:2px}.gate-mode{padding:8px 3px;font-size:11px}}
+/* account + recovery modals */
+.modal-overlay{position:fixed;inset:0;z-index:210;display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto;
+  background:radial-gradient(820px 560px at 50% -8%, var(--acc-soft), transparent 62%),rgba(5,5,7,.86);
+  backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+.modal-overlay[hidden]{display:none}
+.acct-card{position:relative;gap:14px;max-height:calc(100dvh - 32px);overflow-y:auto}
+.acct-close{position:absolute;top:12px;right:12px}
+.acct-section{display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--line);padding-top:14px}
+.acct-section[hidden]{display:none}
+.acct-section h2{margin:0;font-size:10.5px;text-transform:uppercase;letter-spacing:.12em;color:var(--dim);font-weight:650}
+.recovery-card{text-align:center}
+.recovery-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:clamp(17px,5vw,22px);letter-spacing:.08em;
+  text-align:center;padding:13px 10px;border:1px solid var(--line2);border-radius:12px;background:rgba(255,255,255,.045);
+  user-select:all;word-break:break-all}
+.recovery-card #recoveryCopyBtn{align-self:center}
 
 /* ── app shell ── */
 .term-window{position:relative;z-index:1;display:flex;flex-direction:column;height:100dvh}
@@ -718,8 +735,11 @@ html[data-theme="cli"] .tm-btn:hover{background:#1c1c20}
 html[data-theme="cli"] #toast{background:#17171a;border:1px solid var(--line2);-webkit-backdrop-filter:none;backdrop-filter:none}
 
 /* gate */
-html[data-theme="cli"] #gate{background:#09090b;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-theme="cli"] #gate,html[data-theme="cli"] .modal-overlay{background:#09090b;-webkit-backdrop-filter:none;backdrop-filter:none}
 html[data-theme="cli"] .gate-card{background:#0d0d0f;border:1px solid var(--line2);box-shadow:none}
+html[data-theme="cli"] .recovery-code{background:#060607;border:1px solid var(--line2)}
+html[data-theme="cli"] .acct-section{border-top-color:var(--line2)}
+html[data-theme="cli"] .acct-section h2{color:var(--mut)}
 html[data-theme="cli"] .gate-brand{text-transform:lowercase;letter-spacing:1px;font-size:14px}
 html[data-theme="cli"] .gate-card h1{text-transform:uppercase;letter-spacing:5px;font-size:22px}
 html[data-theme="cli"] .gate-card label{text-transform:uppercase;letter-spacing:.7px;font-size:10.5px;color:var(--mut)}
