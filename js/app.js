@@ -1735,6 +1735,28 @@ function showGate(msg) {
   if (ME) { $('#gateName').value = ME.name || ''; }
   setTimeout(() => $('#gateName').focus(), 60);
 }
+
+// confirmation dialog for logging out (clears saved identity → join screen on next open)
+function confirmLogout() {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:60;';
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#09090b;border:1px solid #3f3f46;border-radius:16px;padding:24px;max-width:280px;color:#e4e4e7;font-family:ui-monospace,monospace;';
+    card.innerHTML =
+      '<div style="font-size:13px;margin-bottom:16px;line-height:1.5">Log out of Murphy?</div>' +
+      '<div style="font-size:11.5px;color:#a1a1aa;margin-bottom:16px">You will need to rejoin with your name and room code.</div>' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+      '<button id="logoutCancel" style="background:transparent;border:1px solid #3f3f46;color:#a1a1aa;padding:8px 16px;border-radius:8px;cursor:pointer;font-family:inherit;font-size:12px">Cancel</button>' +
+      '<button id="logoutConfirm" style="background:#fff;color:#09090b;border:none;padding:8px 16px;border-radius:8px;cursor:pointer;font-family:inherit;font-weight:bold;font-size:12px">Log out</button>' +
+      '</div>';
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    document.getElementById('logoutCancel').onclick = () => { document.body.removeChild(overlay); resolve(false); };
+    document.getElementById('logoutConfirm').onclick = () => { document.body.removeChild(overlay); resolve(true); };
+    overlay.onclick = e => { if (e.target === overlay) { document.body.removeChild(overlay); resolve(false); } };
+  });
+}
 function enterRoom(r) {
   save('murphy_identity', ME);
   S.joined = true;
@@ -1988,7 +2010,12 @@ function bindUI() {
       setAcctErr('#acctResetErr', (r && r.error) || 'could not reset the partner passkey');
     }
   });
-  $('#identityBtn').addEventListener('click', () => { localStorage.removeItem('murphy_identity'); location.reload(); });
+  $('#logoutBtn')?.addEventListener('click', async () => {
+    if (await confirmLogout()) {
+      localStorage.removeItem('murphy_identity');
+      location.reload();
+    }
+  });
   // sidebar nav
   $$('.nav-item[data-nav]').forEach(b => b.addEventListener('click', () => {
     setMenu(false);

@@ -63,13 +63,15 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://murphysl4w.rf.gd/";
     private static final int REQ_MIC = 1001;
     private static final int REQ_NOTIFICATIONS = 1002;
+    private static final int REQ_BG_PLAY = 1003;
     private static final int BG = 0xFF09090B;
     private static final long SPLASH_TIMEOUT_MS = 8000;
+    private static final String BG_PERM_KEY = "bg_play_perm_granted";
     /**
      * Bump on every release: InfinityFree serves index.html with a 30-day cache,
      * so a stale WebView cache would keep showing an old version of the site.
      */
-    private static final int CACHE_GENERATION = 5;
+    private static final int CACHE_GENERATION = 6;
 
     /** Mirrors the web player into the native media session and drives it back. */
     private static final String BRIDGE_JS =
@@ -129,6 +131,8 @@ public class MainActivity extends Activity {
     private View updateBanner;
     private boolean updateChecked;
     private String pendingUpdateUrl;
+    private View bgPermGate;
+    private boolean bgPermAwaitingResponse;
 
     private final ServiceConnection playbackConnection = new ServiceConnection() {
         @Override
@@ -164,13 +168,36 @@ public class MainActivity extends Activity {
         buildSplash();
         registerBack();
 
+        SharedPreferences shellPrefs = getSharedPreferences("shell", MODE_PRIVATE);
+        boolean bgPermGranted = shellPrefs.getBoolean(BG_PERM_KEY, false);
+        if (!bgPermGranted) {
+            buildBgPermGate();
+        } else {
+            proceedToRoom(false, savedInstanceState);
+        }
+    }
+
+    private void proceedToRoom(boolean allowed, Bundle savedInstanceState) {
+        SharedPreferences shellPrefs = getSharedPreferences("shell", MODE_PRIVATE);
+        shellPrefs.edit().putBoolean(BG_PERM_KEY, true).apply();
+
+        if (bgPermGate != null) {
+            bgPermGate.animate().alpha(0f).setDuration(200)
+                    .withEndAction(() -> root.removeView(bgPermGate)).start();
+            bgPermGate = null;
+        }
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
             webView.loadUrl(START_URL);
         }
-        // Never leave the splash up forever, even if the page never reports finished.
         root.postDelayed(this::revealPage, SPLASH_TIMEOUT_MS);
+        bgPermAwaitingResponse = false;
+
+        if (allowed && Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_BG_PLAY);
+            bgPermAwaitingResponse = true;
+        }
     }
 
     private void applyWindow() {
@@ -235,7 +262,7 @@ public class MainActivity extends Activity {
         // normal Chrome-like UA while keeping the real engine underneath.
         settings.setUserAgentString(settings.getUserAgentString()
                 .replace("; wv", "")
-                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/3.1.1");
+                .replaceAll("Version/\\d+\\.\\d+ ", "") + " MurphyApp/4.0");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -284,6 +311,70 @@ public class MainActivity extends Activity {
 
         box.setAlpha(0f);
         box.animate().alpha(1f).setDuration(250).start();
+    }
+
+    /** First-run gate: asks for the notification permission that lets Murphy keep
+     *  playing with the screen off. Shown once, then saved in SharedPreferences. */
+    private void buildBgPermGate() {
+        LinearLayout gate = new LinearLayout(this);
+        gate.setOrientation(LinearLayout.VERTICAL);
+        gate.setGravity(Gravity.CENTER);
+        gate.setBackgroundColor(BG);
+
+        TextView prompt = new TextView(this);
+        prompt.setText("$ murphy background-play");
+        prompt.setTypeface(Typeface.MONOSPACE);
+        prompt.setTextColor(Color.WHITE);
+        prompt.setTextSize(22);
+        gate.addView(prompt);
+
+        TextView body = new TextView(this);
+        body.setText("Let Murphy keep playing when your screen is off or you switch apps.\nIt needs to show a small notification while music plays.");
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextColor(0xFF71717A);
+        body.setTextSize(13);
+        body.setLineSpacing(4, 1.2f);
+        body.setPadding(0, dp(24), 0, dp(28));
+        gate.addView(body);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER);
+
+        TextView allow = new TextView(this);
+        allow.setText("allow background play");
+        allow.setTextColor(0xFF09090B);
+        allow.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        allow.setTextSize(13);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(0xFFFFFFFF);
+        pill.setCornerRadius(dp(99));
+        allow.setBackground(pill);
+        allow.setPadding(dp(20), dp(12), dp(20), dp(12));
+        allow.setOnClickListener(v -> {
+            if (Build.VERSION.SDK_INT >= 33) {
+                bgPermAwaitingResponse = true;
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_BG_PLAY);
+            } else {
+                proceedToRoom(true, null);
+            }
+        });
+        buttons.addView(allow);
+
+        TextView notNow = new TextView(this);
+        notNow.setText("not now");
+        notNow.setTextColor(0xFFA1A1AA);
+        notNow.setTypeface(Typeface.MONOSPACE);
+        notNow.setTextSize(13);
+        notNow.setPadding(dp(24), 0, 0, 0);
+        notNow.setOnClickListener(v -> proceedToRoom(false, null));
+        buttons.addView(notNow);
+
+        gate.addView(buttons);
+
+        root.addView(gate, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        bgPermGate = gate;
     }
 
     /** Crossfades the splash out and the page in. Safe to call more than once. */
@@ -665,6 +756,10 @@ public class MainActivity extends Activity {
             } else {
                 request.deny();
             }
+        }
+        if (requestCode == REQ_BG_PLAY && bgPermAwaitingResponse) {
+            bgPermAwaitingResponse = false;
+            proceedToRoom(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED, null);
         }
     }
 
